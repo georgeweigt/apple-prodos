@@ -8,7 +8,7 @@ make
 ./asm prodos.s > listing
 ```
 
-Compare assembled code with `PRODOS-1.7-binary'
+Compare assembled code with `PRODOS-1.7-binary`
 
 ```
 make verify
