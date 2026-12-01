@@ -12,7 +12,7 @@ src/prototypes.h: src/*.c
 verify: asm
 	./asm prodos.s "PRODOS-1.7-binary"
 
-SRC =	AAA\ PRETTY\ FILES/MLI.SRC.REVISIONS.pretty\
+SRC =	AAA\ PRETTY\ FILES/MLI.SRC.REVISIONS.pretty \
 	AAA\ PRETTY\ FILES/MLI.SRC.EQUATES.pretty \
 	AAA\ PRETTY\ FILES/MLI.SRC.PROLDR.pretty \
 	AAA\ PRETTY\ FILES/MLI.SRC.DEVSRCH.pretty \
