@@ -1,4 +1,4 @@
-`prodos.s` is a unified version of `MLI.pretty' from `AAA PRETTY FILES`.
+File `prodos.s` is a unified version of `MLI.pretty` from `AAA PRETTY FILES`.
 Driver files not included in `MLI.pretty` are also not in `prodos.s`.
 
 Build `asm` and generate a listing file
