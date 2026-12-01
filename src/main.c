@@ -11,14 +11,14 @@ main(int argc, char *argv[])
 			exit(1);
 		}
 #if 0
+		// print disk image
 		int i;
 		for (i = 0; i < buflen; i++) {
 			printf("%02x", (int) disk[i]);
 			if (i % 256 == 255)
 				printf("\n");
-			else
-				printf(" ");
 		}
+		printf("\n");
 #endif
 		break;
 	default:
