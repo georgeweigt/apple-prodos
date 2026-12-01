@@ -10,7 +10,7 @@ src/prototypes.h: src/*.c
 	make -C src prototypes.h
 
 verify: asm
-	./asm prodos.s "PRODOS-1.7-binary"
+	./asm prodos.s "PRODOS-1point7-binary"
 
 SRC =	AAA\ PRETTY\ FILES/MLI.SRC.REVISIONS.pretty \
 	AAA\ PRETTY\ FILES/MLI.SRC.EQUATES.pretty \
