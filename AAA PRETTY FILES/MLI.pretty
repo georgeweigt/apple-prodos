@@ -1,0 +1,63 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  MLI
+; ####################################################################################################
+
+                LST          OFF,NOGEN,NOASYM,NOVSYM
+                X65816
+                XREFSLOT     1
+                SEG          $00
+************************************************************
+*                                                          *
+*        PRODOS 8 - PROFESSIONAL DISK OPERATING SYSTEM     *
+*                                                          *
+*            COPYRIGHT APPLE COMPUTER, INC., 1983-87       *
+*                                                          *
+*                     ALL RIGHTS RESERVED                  *
+*                                                          *
+*                      February 3, 1987                    *
+*                                                          *
+************************************************************
+*
+* Note that the "os" variable must be set to the system you
+* wish to build.
+*
+ProDOS          equ          0
+EdNet           equ          1
+os              equ          ProDOS
+*
+                INCLUDE      MLI.SRC/REVISIONS
+                ORG          $2000
+                INCLUDE      MLI.SRC/EQUATES
+                INCLUDE      MLI.SRC/PROLDR
+                page
+                INCLUDE      MLI.SRC/DEVSRCH
+                INCLUDE      MLI.SRC/RELOC
+                MSB          OFF
+                INCLUDE      MLI.SRC/GLOBALS
+                INCLUDE      MLI.SRC/XDOSMLI
+                INCLUDE      MLI.SRC/BFMGR
+                INCLUDE      MLI.SRC/CREATE
+                INCLUDE      MLI.SRC/FNDFIL
+                INCLUDE      MLI.SRC/NEWFNDVOL
+                INCLUDE      MLI.SRC/ALLOC
+                INCLUDE      MLI.SRC/POSN.OPEN
+                INCLUDE      MLI.SRC/READ.WRITE
+                INCLUDE      MLI.SRC/CLOSE.EOF
+                INCLUDE      MLI.SRC/DESTROY
+                INCLUDE      MLI.SRC/DETREE
+                INCLUDE      MLI.SRC/MEMMGR
+                INCLUDE      MLI.SRC/DATATBLS
+                INCLUDE      MLI.SRC/WRKSPACE
+                ifeq         os-EdNet
+                include      mli.src/doatalk
+                fin
+                INCLUDE      MLI.SRC/ROM
+
+; ####################################################################################################
+; #   END OF FILE:  MLI
+; #   LINES      :  50
+; #   CHARACTERS :  2077
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

@@ -1,0 +1,52 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  MASTER.INIT
+; ####################################################################################################
+
+                ORG          $4000
+MLI             EQU          $BF00
+DEVNUM          EQU          $BF30
+CIERR           EQU          $BE09
+                SKP          1
+ENTRY           JSR          MLI
+                DFB          $C4                       ;GET FILE INFO
+                DW           GFI
+                BCS          ERROR
+                LDA          DEVNUM
+                STA          UNIT
+                LDY          #$20
+WRITE           STY          ADR+1
+                JSR          MLI                       ;WRITE BLOCKS O-6
+                DFB          $81
+                DW           WRT
+                BCS          ERROR
+                INC          BLOK
+                INY
+                INY
+                CPY          #$2E
+                BCC          WRITE
+                CLC
+                RTS
+                SKP          1
+ERROR           LDA          #6                        ;I/O ERROR
+                JMP          CIERR
+                SKP          1
+GFI             DFB          $A
+                DW           PROPATH
+                DS           15,0
+PROPATH         DFB          $7
+                ASC          '/PRODOS'
+                SKP          1
+WRT             DFB          $3
+UNIT            DFB          $00
+ADR             DW           $0000
+BLOK            DW           $0000
+                DS           $40FF-*,0
+
+; ####################################################################################################
+; #   END OF FILE:  MASTER.INIT
+; #   LINES      :  39
+; #   CHARACTERS :  1341
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

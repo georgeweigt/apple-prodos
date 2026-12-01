@@ -1,0 +1,393 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  BFMGR.ONE
+; ####################################################################################################
+
+                SBTL         'ProDOS Block File Manager'
+BFMGR           STX          COMMAND                   ;WHAT CALL?
+                LDA          DISPTCH,X                 ;TRANSLATE INTO COMMAND ADDRESS
+                ASL          A                         ;(BIT 7 INDICATES A PATHNAME TO PREPROCESS)
+                STA          CMDTEMP
+                AND          #$3F                      ;(BIT 6 IS REFNUM PREPROCESS, 5 IS FOR TIME, SO STRIP EM.)
+                TAX
+                LDA          CMDTABLE,X                ;MOVE ADDRESS FOR INDIRECT JUMP.
+                STA          GOADR
+                LDA          CMDTABLE+1,X              ;(HIGH BYTE)
+                STA          GOADR+1
+                LDA          #$20                      ; INIT "BACKUP BIT FLAG"
+                STA          BKBITFLG                  ; TO SAY "FILE MODIFIED"
+                BCC          NOPATH
+                JSR          SETPATH                   ;GO PROCESS PATHNAME BEFORE CALLING COMMAND
+                BCS          ERRORSYS                  ;BRANCH IF BAD NAME.
+NOPATH          ASL          CMDTEMP                   ;TEST FOR REFNUM PREPROCESSING
+                BCC          NOPREREF
+                JSR          FINDFCB                   ;GO SET UP POINTERS TO FCB AND VCB OF THIS FILE.
+                BCS          ERRORSYS                  ;BRANCH IF ANY ERRORS ARE ENCOUNTERED.
+NOPREREF        ASL          CMDTEMP                   ;LASTLY CHECK FOR NECESSITY OF TIME STAMP.
+                BCC          EXECUTE
+                JSR          DATETIME                  ;(NO ERROR POSIBLE)
+EXECUTE         JSR          GOCMD                     ;EXECUTE COMMAND
+                BCC          GOODOP                    ;BRANCH IF SUCCESSFUL
+*
+ERRORSYS        JSR          SYSERR
+GOODOP          RTS                                    ; GOOD RETURN
+*
+GOCMD           JMP          (GOADR)
+                PAGE
+SETPATH         EQU          *
+                LDY          #C.PATH                   ;INDEX TO PATHNAME POINTER
+                LDA          (PAR),Y                   ;GET LOW POINTER ADDR.
+                STA          TPATH
+                INY
+                LDA          (PAR),Y                   ; AND HI POINTER ADDR.
+                STA          TPATH+1
+*
+SYNPATH         EQU          *                         ;ENTRY USED BY RENAME FOR SECOND PATHNAME.
+                LDX          #0                        ;X REGISTER IS USED AS INDEX TO PATHBUF
+                LDY          #0                        ;Y REGISTER IS INDEX TO INPUT PATHNAME.
+                STX          PRFXFLG                   ;ASSUME PREFIX IS IN USE.
+                STX          PATHBUF                   ;MARK PATHBUF TO INDICATE NOTHING PROCESSED.
+                LDA          (TPATH),Y                 ;VALIDATE PATHNAME LENGTH>0, AND <65
+                BEQ          ERRSYN
+                CMP          #$41
+                BCS          ERRSYN
+                STA          PATHCNT                   ;THIS IS USED TO COMPARE FOR
+                INC          PATHCNT                   ; END OF PATHNAME PROCESSING.
+                INY                                    ;NOW CHECK FOR FULL PATHNAME...
+                LDA          (TPATH),Y                 ;(FULL NAME IF STARTS WITH "/".)
+                ORA          #$80
+                CMP          #$AF
+                BNE          SPATH2                    ;BRANCH IF PREFIX APPENDED
+                STA          PRFXFLG                   ;SET PREFIX FLAG TO INDICATE PREFIX NOT USED.
+                INY                                    ;INDEX TO FIRST CHARCTER OF PATHNAME.
+*
+SPATH2          EQU          *
+                LDA          #$FF                      ;SET CURRENT POSITION OF PATHBUF
+                STA          PATHBUF,X                 ; TO INDICATE END OF PATHNAME.
+                STA          NAMCNT                    ;ALSO INDICATE NO CHARACTERS PROCESSED IN LOCAL NAME.
+                STX          NAMPTR                    ;PRESERVE POINTER TO LOCAL NAME LENGTH BYTE.
+SPATH3          EQU          *
+                CPY          PATHCNT                   ;DONE WITH PATHNAME PROCESSING?
+                BCS          ENDPATH
+                LDA          (TPATH),Y                 ;GET CHARCTER
+                AND          #$7F                      ;WE'RE NOT INTERESTED IN HIGH ORDER BIT.
+                INX                                    ;PREPARE FOR NEXT CHARACTER.
+                INY
+                CMP          #$2F                      ;IS IT DELIMITER "/"?
+                BEQ          ENDNAME                   ;BRANCH IF IT IS.
+                CMP          #$61                      ;IS IT LOWER CASE CHARACTER?
+                BCC          NOTLOWER                  ;BRANCH IF NOT.
+                AND          #$5F                      ;UPSHIFT TO UPPER CASE
+NOTLOWER        STA          PATHBUF,X                 ;STORE CHARCTER.
+                INC          NAMCNT                    ;IS IT THE FIRST OF A LOCAL NAME?
+                BNE          NOTFRST                   ;BRANCH IF NOT.
+                INC          NAMCNT                    ;KICK COUNT TO 1
+                BNE          TSTALFA                   ;FIRST CHAR. MUST BE ALPHA (BRANCH ALWAYS TAKEN).
+*
+NOTFRST         CMP          #$2E                      ;IS IT "."?
+                BEQ          SPATH3                    ;IT'S OK IF IT IS, DO NEXT CHAR.
+                CMP          #$30                      ;IS IT AT LEAST "0"?
+                BCC          ERRSYN                    ;REPORT SYNTAX ERROR IF NOT.
+                CMP          #$3A                      ;IS IT NUMERIC?
+                BCC          SPATH3                    ;OK IF IT IS, DO NEXT CHARACTER.
+TSTALFA         EQU          *
+                CMP          #$41                      ;IS IT AT LEAST AN "A"?
+                BCC          ERRSYN                    ;REPORT ERR IF NOT.
+                CMP          #$5B                      ;IS IT G.T. "Z"?
+                BCC          SPATH3                    ;GET NEXT CHAR IF VALID ALPHA.
+*
+ERRSYN          SEC                                    ;MAKE SURE CARRY SET.
+                LDA          #BADPATH
+                RTS                                    ;REPORT ERROR.
+*
+ENDPATH         LDA          #0                        ;END PATHNAME WITH 0.
+                BIT          NAMCNT                    ;ALSO MAKE SURE NAME COUNT IS POSITIVE.
+                BPL          EPATH2
+                STA          NAMCNT
+                DEX
+EPATH2          INX
+                STA          PATHBUF,X
+                BEQ          ERRSYN                    ;REPORT ERROR IF "/" ONLY
+                STX          PATHCNT                   ;SAVE TRUE LENGTH OF PATHNAME.
+                TAX                                    ;X=0 CAUSES END OF PROCESS, AFTER ENDNAME.
+*
+ENDNAME         LDA          NAMCNT                    ;VALIDATE LOCAL NAME <16
+                CMP          #$10
+                BCS          ERRSYN
+                STX          TEMPX                     ;SAVE CURRENT POINTER.
+                LDX          NAMPTR                    ;GET INDEX TO BEGINNING OF LOCAL NAME.
+                STA          PATHBUF,X                 ;SAVE LOCAL NAME'S LENGTH.
+                LDX          TEMPX                     ;RESTORE X
+                BNE          SPATH2                    ;BRANCH IF MORE NAMES TO PROCESS.
+                CLC                                    ;INDICATE SUCCESS!
+                LDA          PRFXFLG                   ;BUT MAKE SURE ALL PATHNAMES ARE
+                BNE          EN1                       ; PREFIXED OR BEGIN WITH A "/".
+                LDA          PFIXPTR                   ;MUST BE NON ZERO
+                BEQ          ERRSYN
+EN1             RTS
+*
+                PAGE
+SETPREFX        JSR          SETPATH                   ;CALL IS MADE HERE SO A 'NUL' PATH MAY BE DETECTED.
+                BCC          SETPRFX1                  ;BRANCH IF PATHNAME OK
+                LDY          PATHBUF                   ;WAS IT A NUL PATHNAME?
+                BNE          PFXERR                    ;BRANCH IF TRUE SYNTAX ERROR.
+                STY          PFIXPTR                   ;INDICATE NUL PREFIX
+                CLC                                    ;NO ERROR.
+                RTS
+*
+SETPRFX1        EQU          *
+                JSR          FINDFILE                  ;GO FIND SPECIFIED PREFIX DIRECTORY.
+                BCC          SETPRFX2                  ;BRANCH IF NO ERROR
+                CMP          #BADPATH
+                BNE          PFXERR                    ;BRANCH IF ERROR IS REAL (NOT ROOT DIR)
+SETPRFX2        LDA          DFIL+D.STOR               ;MAKE SURE LAST LOCAL NAME IS DIRECTORY TYPE.
+                AND          #$D0                      ;(EITHER ROOT OR SUB)
+                EOR          #$D0                      ;IS IT A DIRECTORY?
+                BNE          PTYPERR                   ;REPORT WRONG TYPE.
+                LDY          PRFXFLG                   ;NEW OR APPENDED PREFIX?
+                BNE          SETPRFX3
+                LDA          PFIXPTR                   ;APPEND NEW PREFIX TO OLD.
+SETPRFX3        TAY
+                SEC                                    ;FIND NEW BEGINNING OF PREFIX.
+                SBC          PATHCNT
+                CMP          #$C0                      ;TOO LONG?
+                BCC          ERRSYN                    ;REPORT IT IF SO.
+                TAX
+                STA          PFIXPTR
+                LDA          D.DEV                     ;SAVE DEVICE NUMBER.
+                STA          P.DEV
+                LDA          DFIL+D.FRST               ; AND ADDR OF FIRST BLOCK.
+                STA          P.BLOK
+                LDA          DFIL+D.FRST+1
+                STA          P.BLOK+1
+MOVPRFX         LDA          PATHBUF,Y
+                STA          PATHBUF,X
+                INY
+                INX
+                BNE          MOVPRFX
+                CLC                                    ;INDICATE GOOD PREFIX.
+                RTS
+*
+PTYPERR         LDA          #TYPERR                   ;REPORT NOT A DIRECTORY.
+PFXERR          SEC                                    ;INDICATE ERROR
+                RTS
+*
+*
+                PAGE
+*
+GETPREFX        CLC                                    ;CALCULATE HOW BIG A BUFFER IS NEEDED TO
+                LDY          #C.PATH                   ;GET INDEX TO USERS PATHNAME BUFFER
+                LDA          (PAR),Y
+                STA          USRBUF
+                INY
+                LDA          (PAR),Y
+                STA          USRBUF+1
+                LDA          #0                        ;SET BUF LENGTH AT MAX.
+                STA          CBYTES+1
+                LDA          #$40                      ;(64 CHARACTERS MAX).
+                STA          CBYTES
+                JSR          VALDBUF                   ;GO VALIDATE PREFIX BUFFER ADDR.
+                BCS          PFXERR
+                LDY          #0                        ;Y IS INDIRECT INDEX TO USER BUFFER.
+                LDA          PFIXPTR                   ;GET ADDRESS OF BEGINNING OF PREFIX
+                TAX
+                BEQ          NULPRFX                   ;BRANCH IF NUL PREFIX.
+                EOR          #$FF                      ;GET TOTAL LENGTH OF PREFIX
+                ADC          #2                        ;ADD 2 FOR LEADING AND TRAILING SLASHES.
+NULPRFX         STA          (USRBUF),Y                ;STORE LENGTH IN USERS BUFFER.
+                BEQ          GOTPRFX                   ;BRANCH IF NUL PREFIX.
+SENDPRFX        INY                                    ;BUMP TO NEXT USER BUF LOC.
+                LDA          PATHBUF,X                 ;GET NEXT CHAR OF PREFIX.
+SNDLIMIT        STA          (USRBUF),Y                ;GIVE CHARACTER TO USER.
+                AND          #$F0                      ;CHECK FOR LENGTH DESCRIPTOR
+                BNE          SNDPFX1                   ;BRANCH IF REGULAR CHARACTER
+                LDA          #$2F                      ;OTHERWISE, SUBSTITUTE A SLASH "/".
+                BNE          SNDLIMIT                  ;BRANCH ALWAYS.
+*
+SNDPFX1         INX
+                BNE          SENDPRFX                  ;BRANCH IF MORE TO SEND.
+                INY
+                LDA          #$2F                      ;END WITH "/"
+                STA          (USRBUF),Y
+GOTPRFX         CLC                                    ;INDICATE NO ERROR.
+                RTS
+                PAGE
+FINDFCB         LDY          #C.REFNUM                 ;INDEX TO REFERENCE NUMBER
+                LDA          (PAR),Y                   ;IS IT A VALID FILE NUMBER?
+                BEQ          REEFER                    ;MUST NOT BE 0!
+                CMP          #9                        ;MUST BE 1 TO 8 ONLY.
+                BCS          REEFER                    ;USER MUST BE STONED...
+                PHA
+                SBC          #0                        ;(ACTUALLY SUBTRACTS 1).
+                LSR          A                         ;SHIFT LOW 3 BITS TO HIGH BITS.
+                ROR          A
+                ROR          A
+                ROR          A                         ;EFFECTIVE MULTIPLY BY 32.
+                STA          FCBPTR                    ;LATTER USED AS AN INDEX TO FCB.
+                TAY                                    ; LIKE NOW.
+                PLA                                    ;RESTORE REFNUM IN ACC.
+                CMP          FCB+FCBREFN,Y             ;IS IT AN OPEN REFERENCE?
+                BNE          ERRNOREF                  ;BRANCH IF NOT.
+*
+FNDFCBUF        LDA          FCB+FCBFBUF,Y             ;GET PAGE ADDR. OF FILE BUFFER.
+                JSR          GETBUFADR                 ;GET FILES ADDRESS INTO BUFADDRL&H
+                LDX          BUFADDRH                  ;(Y=FCBPTR PRESERVED)
+                BEQ          FCBDEAD                   ;REPORT FCB SCREWED UP!!!
+                STX          DATPTR+1                  ;SAVE POINTER TO DATA AREA OF BUFFER.
+                INX
+                INX                                    ;INDEX BLOCK ALWAYS 2 PAGES AFTER DATA.
+                STX          TINDX+1
+                LDA          FCB+FCBDEVN,Y             ;ALSO SET UP DEVICE NUMBER.
+                STA          DEVNUM
+                LDA          BUFADDRL
+                STA          DATPTR
+                STA          TINDX                     ;INDEX AND DATA BUFFERS ALWAYS ON PAGE BOUNDARIES.
+*
+FNDFVOL         TAX                                    ;SEARCH FOR ASSOCIATED VCB.
+                LDA          VCB+VCBDEV,X
+                CMP          FCB+FCBDEVN,Y             ;IS THIS VCB THE SAME DEVICE?
+                BEQ          TSTVOPEN                  ;IF IT IS, MAKE SURE VOLUME IS ACTIVE.
+*
+NXTFVOL         TXA                                    ;ADJUST INDEX TO NEXT VCB.
+                CLC
+                ADC          #VCBSIZE
+                BCC          FNDFVOL                   ;LOOP UNTIL VOLUME FOUND.
+                LDA          #VCBERR                   ;REPORT OPEN FILE HAS NO VOLUME...
+                JSR          SYSDEATH                  ; AND KILL THE SYSTEM.
+*
+FCBDEAD         LDA          #FCBERR                   ;REPORT FCB TRASHED!
+                JSR          SYSDEATH                  ; AND KILL THE SYSTEM.
+*
+TSTVOPEN        LDA          VCB,X                     ;MAKE SURE THIS VCB IS OPEN
+                BEQ          NXTFVOL                   ;BRANCH IF IT IS NOT ACTIVE.
+                STX          VCBPTR                    ;SAVE POINTER TO GOOD VCB.
+                CLC                                    ;INDICATE ALL IS WELL.
+                RTS
+*
+ERRNOREF        LDA          #0                        ;DROP A ZERO INTO THIS FCB TO
+                STA          FCBPTR+FCBREFN,Y          ; SHOW FREE FCB
+*
+REEFER          LDA          #BADREFNUM                ;TELL USER THAT REQUESTED REFNUM
+                SEC                                    ; IS ILLEGAL (OUT OF RANGE) FOR THIS CALL.
+                RTS
+*
+*
+ONLINE          JSR          MVDBUFR                   ;MOVE USER SPECIFIED BUFFER POINTER TO USRBUF.
+                LDA          #0                        ;FIGURE OUT HOW BIG BUFFER HAS TO BE.
+                STA          CBYTES
+                STA          CBYTES+1
+                LDY          #C.DEVNUM
+                LDA          (PAR),Y                   ;IF ZERO THEN CBYTES=$100, ELSE =$010 FOR ONE DEVICE.
+                BEQ          OLIN1                     ;BRANCH IF ALL DEVICES.
+                LDA          #$10
+                STA          CBYTES
+                BNE          OLIN2
+OLIN1           LDA          #1                        ;ALLOW FOR UP TO 16 DEVICES.
+                STA          CBYTES+1
+OLIN2           JSR          VALDBUF                   ;GO VALIDATE BUFFER RANGE AGAINST ALLOCATED MEMORY.
+                BCS          ONLINERR
+                LDA          #0                        ;ZERO OUT USER BUFFER SPACE.
+                LDY          CBYTES
+OLIN3           DEY
+                STA          (USRBUF),Y                ;ZERO EITHER 16 OR 256 BYTES.
+                BNE          OLIN3                     ;BRANCH IF MORE TO ZERO.
+                STA          NAMPTR                    ;USE NAMPTR AS POINTER TO USER BUFFER.
+                LDY          #C.DEVNUM                 ;GET DEVICE NUMBER AGAIN.
+                LDA          (PAR),Y
+                AND          #$F0
+                BNE          ONLINE1                   ;BRANCH IF ONLY 1 DEVICE TO PROCESS.
+                JSR          MVDEVNUMS                 ;GET LIST OF CURRENTLY RECOGNIZED DEVICES.
+OLIN4           STX          TEMPX                     ;SAVE INDEX TO LAST ITEM ON LIST.
+                LDA          LOKLST,X                  ;GET NEXT DEVICE #
+                JSR          ONLINE1                   ;LOG THIS VOLUME AND RETURN IT'S NAME TO USER.
+OLIN5           LDA          NAMPTR                    ;BUMP POINTER FOR NEXT DEVICE.
+                CLC
+                ADC          #$10
+                STA          NAMPTR
+                LDX          TEMPX                     ;GET INDEX TO DEVICE LIST.
+                DEX                                    ;INDEX TO NEXT DEVICE
+                BPL          OLIN4                     ;BRANCH IF THERE IS ANOTHER DEVICE.
+                LDA          #0                        ;NO ERRORS FOR MULIPLE ON-LINE.
+                CLC                                    ;INDICATE GOOD ON ALL VOLUMES.
+ONLINERR        RTS
+*
+                PAGE
+ONLINE1         STA          DEVNUM                    ;SAVE DESIRED DEVICE TO LOOK AT.
+                JSR          FNDDVCB                   ;SEE IF IT HAS ALREADY BEEN LOGGED IN.
+                BCS          OLINERR1                  ;BRANCH IF VCB IS FULL
+                LDX          #0                        ;READ IN ROOT (VOLUME) DIRECTORY.
+                LDA          #2
+                JSR          RDBLK                     ;READ IT INTO GENERAL PURPOSE BUFFER.
+*------------------- See Rev Note #28 ----------------------------
+                bcc          volfound                  ; branch if the read was OK.
+                pha                                    ; save error value on stack.
+                ldx          vcbptr                    ; use vcbptr as an index.
+                lda          vcb+vcbstat,x             ; don't zero VCB if there
+                bmi          rtrnerr                   ; active files present!
+                ldy          #vcbsize                  ; zero the VCB entry just incase the
+                lda          #0                        ; volume was removed from the device
+zeroit          sta          vcb,x                     ; list by the user.
+                inx                                    ;
+                dey                                    ;
+                bne          zeroit                    ; branch if not done zeroing VCB.
+rtrnerr         pla                                    ; get error code back from stack.
+*-----------------------------------------------------------------
+                BCS          OLINERR1                  ;BRANCH IF UNABLE TO READ.
+*------------------- See Rev Note #28 ----------------------------
+volfound        equ          *
+*-----------------------------------------------------------------
+                LDX          VCBPTR                    ;NOW DETERMINE IF IT'S AN ACTIVE VOLUME.
+                LDA          VCB,X                     ;HAS IT BEEN LOGGED IN BEFORE?
+                BEQ          OLIN11                    ;BRANCH IF NOT.
+                LDA          VCB+VCBSTAT,X             ;IT HAS, ARE THERE ACTIVE FILES?
+                BMI          OLIN12                    ;BRANCH IF THE VOLUME IS CURRENTLY BUSY.
+OLIN11          JSR          LOGVCB1                   ;GO LOG IT IN.
+                BCS          OLINERR1                  ;BRANCH IF THERE IS SOME PROBLEM (LIKE NOTSOS).
+                LDA          #DUPVOL                   ;ANTICIPATE A DUPLICATE ACTIVE VOLUME EXISTS.
+                BIT          DUPLFLAG
+                BMI          OLINERR1                  ;BRANCH IF WE GUESSED RIGHT.
+OLIN12          LDX          VCBPTR                    ;RESTORE VCBPTR JUST IN CASE WE LOST IT.
+                JSR          CMPVCB                    ;DOES READ IN VOLUME COMPARE WITH LOGGED VOLUME?
+                LDA          #DSWTCHED                 ;ANTICIPATE WRONG VOLUME MOUNTED IN ACTIVE DEVICE.
+                BCC          OLIN13                    ;BRANCH IF NO PROBLEM!
+OLINERR1        PHA                                    ;SAVE ERROR CODE.
+                JSR          SVDEVN                    ;TELL USER WHAT DEVICE WE LOOKED AT.
+                PLA                                    ;GET ERROR CODE AGAIN
+                INY                                    ;TELL USER WHAT ERROR WAS ENCOUNTERED ON THIS DEVICE
+                STA          (USRBUF),Y
+                CMP          #DUPVOL                   ;WAS IT A DUPLICATE VOLUME ERROR?
+                BNE          OLINERR2                  ;BRANCH IF NOT,
+                INY                                    ;OTHERWISE TELL USER WHICH OTHER DEVICE HAS SAME NAME.
+                LDX          VCBENTRY
+                LDA          VCB+VCBDEV,X
+                STA          (USRBUF),Y
+                LDA          #0                        ;CLEAR DUPLICATE FLAG.
+                STA          DUPLFLAG
+                LDA          #DUPVOL                   ;RESTORE ERROR CODE.
+OLINERR2        SEC                                    ;INDICATE ERROR.
+                RTS
+*
+OLIN13          LDA          VCB,X                     ;GET VOLUME NAME COUNT
+                STA          NAMCNT
+                LDY          NAMPTR                    ;INDEX TO USER'S BUFFER
+OLIN14          LDA          VCB,X                     ;MOVE NAME TO USER'S BUFFER
+                STA          (USRBUF),Y
+                INX
+                INY
+                DEC          NAMCNT                    ;LOOP UNTIL ALL CHARACTERS MOVED.
+                BPL          OLIN14
+SVDEVN          LDY          NAMPTR                    ;INDEX TO FIRST BYTE OF THIS ENTRY.
+                LDA          DEVNUM                    ;PUT DEVICE NUMBER IN UPPER NIBBLE OF THIS BYTE.
+                ORA          (USRBUF),Y                ;LOWER NIBBLE IS NAME LENGTH.
+                STA          (USRBUF),Y
+                CLC                                    ;INDICATE NO ERRORS.
+                RTS
+*
+
+; ####################################################################################################
+; #   END OF FILE:  BFMGR.ONE
+; #   LINES      :  380
+; #   CHARACTERS :  23259
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

@@ -1,0 +1,584 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  POSN.OPEN
+; ####################################################################################################
+
+                page
+getmark         ldx          fcbptr                    ;get index to open file control block.
+                ldy          #c.mark                   ;and index to user's mark parameter.
+gmark1          lda          fcb+fcbmark,x             ;transfer current position
+                sta          (par),y                   ; to user's parameter list.
+                inx
+                iny
+                cpy          #c.mark+3                 ;have all three bytes been transferred.
+                bne          gmark1                    ;branch if not...
+                clc                                    ;no errors.
+                rts
+*
+*
+errmeof         lda          #posnerr                  ;report invalid position.
+                sec
+                rts
+*
+*
+setmark         ldy          #c.mark+2                 ;get index to user's desired position
+                ldx          fcbptr                    ;and file's control block index
+                inx                                    ;(bump by 2 for index to hi eof)
+                inx
+                sec                                    ;indicate comparisons are necessary
+smark1          lda          (par),y                   ;move it to 'tpos'
+                sta          tposll-c.mark,y
+                bcc          smark2                    ;branch if we already know mark<eof.
+                cmp          fcb+fcbeof,x              ;carry or z flag must be clear to qualify.
+                bcc          smark2                    ;branch if mark qualifies for sure.
+                bne          errmeof                   ;branch if mark>eof
+                dex
+*
+smark2          dey                                    ;prepare to move/compare next lower byte of mark.
+                tya                                    ;test for all bytes moved/tested.
+                eor          #c.mark-1                 ;to preserve carry status.
+                bne          smark1                    ;branch if more.
+*
+*
+rdposn          equ          *
+                ldy          fcbptr                    ;first test to see if new position is
+                lda          fcb+fcbmark+1,y           ; within the same (current) data block.
+                and          #$fe
+                sta          scrtch
+                lda          tposlh                    ;get middle byte of new position
+                sec
+                sbc          scrtch
+                sta          scrtch
+                bcc          typmark                   ;branch if possibly l.t. current position
+                cmp          #2                        ;must be within 512 bytes of beginning of current
+                bcs          typmark
+                lda          tposhi                    ;now make sure were talkin about
+                cmp          fcb+fcbmark+2,y           ; the same 64k chunk!
+                bne          typmark                   ;branch if we aren't.
+                jmp          svmark                    ;if we is, adjust fcb, posptr and return.
+*
+typmark         equ          *                         ;now find out which type
+                lda          fcb+fcbstyp,y             ; of file we're positioning on.
+                beq          ferrtyp                   ;there is no such type as zero, branch never!
+                cmp          #4                        ;is it a tree class file?
+                bcc          trepos                    ;yes, go position
+                jmp          dirmark                   ; no, test for directory type.
+*
+*
+ferrtyp         ldy          #fcbptr                   ;clear illegally typed fcb entry
+                sta          fcb+fcbrefn,y
+                lda          #badrefnum                ;tell em there is no such file
+                sec
+                rts
+*
+                page
+trepos          equ          *                         ;use storage type as number of index levels
+                lda          fcb+fcbstyp,y             ; (since 1=seed, 2=sapling, and 3=tree)
+                sta          levels
+                lda          fcb+fcbstat,y             ;must not forget previous data.
+                and          #datmod                   ;therefore, see if previous data was modified
+                beq          posnew1                   ; then disk must be updated.
+                jsr          wfcbdat                   ;go write current data block.
+                bcs          poserr                    ;return any error encountered.
+*
+posnew1         ldy          fcbptr                    ;test to see if current
+                lda          fcb+fcbmark+2,y           ; index block is going to be usable...
+                and          #$fe                      ; or in other words-
+                sta          scrtch                    ; is new position within 128k of the beginning
+                lda          tposhi                    ; of current sapling level chunk.
+                sec
+                sbc          scrtch
+                bcc          posnew2                   ;branch if a new index block is also needed
+                cmp          #2                        ;new position is > than begining of old. is it within 128k?
+                bcs          posnew2                   ;branch if not.
+                ldx          levels                    ;is the file we're dealing with a seed?
+                dex
+                bne          datlevel                  ;no, use current indexes.
+tstiny          lda          tposlh                    ;is new position under 512?
+                lsr          a
+                ora          tposhi
+                bne          noidxdat                  ;no, mark both data and index block as un-allocated.
+                lda          fcb+fcbfrst,y             ;first block is only block and it's data!
+                sta          bloknml
+                lda          fcb+fcbfrst+1,y           ;(high block address)
+                jmp          rnewpos                   ;go read in block and set appropriate statuses.
+*
+                page
+posnew2         equ          *                         ;gota check to see if previous
+                lda          fcb+fcbstat,y             ; index block was modified.
+                and          #idxmod
+                beq          posnidx                   ;read in over it if current is up to date.
+                jsr          wfcbidx                   ;go update index on disk (block addr in fcb)
+                bcs          poserr
+posnidx         ldx          levels                    ;before reading in top index, check to be sure
+                cpx          #3                        ; that there is a top index...
+                beq          posindex                  ;branch if file is full blown tree.
+                lda          tposhi                    ;is new position within range of a
+                lsr          a                         ; sapling file (l.t. 128k)?
+                php                                    ;anticipate no good.
+                lda          #topalc+idxalc+datalc     ;(to indicate no level is allocated for new position.)
+                plp                                    ;z flag tells all...
+                bne          nodata                    ;go mark 'em all dummy.
+                jsr          clrstats                  ;go clear status bits 0,1,2 (index/data alloc status).
+                dex                                    ;(unaffected since loaded above) check for seed
+                beq          tstiny                    ;if seed, check for position l.t. 512...
+                jsr          rfcbfst                   ;go get only index block
+                bcs          poserr                    ;branch if error
+                ldy          fcbptr                    ;save newly loaded index block's address
+                lda          bloknml
+                sta          fcb+fcbidxb,y
+                lda          bloknmh
+                sta          fcb+fcbidxb+1,y
+                bcc          datlevel                  ;branch always...
+*
+poserr          equ          *                         ;carry always set when branched to
+                rts
+*
+posindex        jsr          clrstats                  ;clear all allocation requirements for previous position
+                jsr          rfcbfst                   ;get highest level index block.
+                bcs          poserr
+                lda          tposhi                    ;then test for a sap level index block
+                lsr          a
+                tay
+                lda          (tindx),y
+                inc          tindx+1
+                cmp          (tindx),y                 ;(both hi and lo will be zero if no index exists)
+                bne          saplevel
+                cmp          #0                        ;are both bytes zero?
+                bne          saplevel
+                dec          tindx+1                   ;don't leave wrong pointers laying around!
+noidxdat        lda          #idxalc+datalc            ;show neither index or data block allocated.
+                jmp          nodata
+*
+                page
+saplevel        sta          bloknml                   ;read in next lower index block
+                lda          (tindx),y                 ;(hi address)
+                sta          bloknmh
+                dec          tindx+1
+                jsr          rfcbidx                   ;read in sapling level
+                bcs          poserr
+datlevel        lda          tposhi                    ;now get block address of data block
+                lsr          a
+                lda          tposlh                    ;( if there is one )
+                ror          a
+                tay
+                lda          (tindx),y                 ;data block address low
+                inc          tindx+1
+                cmp          (tindx),y
+                bne          posnew3
+                cmp          #0
+                bne          posnew3
+                lda          #datalc                   ;show data block as never been allocated
+                dec          tindx+1
+*
+nodata          ldy          fcbptr                    ;set status to show whats missin'
+                ora          fcb+fcbstat,y
+                sta          fcb+fcbstat,y
+                lsr          a                         ;throw away bit that says data block un-allocated
+                lsr          a                         ; cuz we know that. carry now indicates if index block
+                jsr          zipdata                   ; also is invalid and needs to be zeroed (carry undisturbed)
+                bcc          svmark                    ;branch if index block doesn't need zippin.
+*
+***************** see rev note #40 ***************************
+*
+                jsr          zeroindex                 ; go zero index block in user's i/o buffer
+                jmp          svmark
+*
+zeroindex       lda          #0
+                tay
+zipidx          sta          (tindx),y                 ; zero out the index half of the user's
+                iny                                    ; i/o buffer.
+                bne          zipidx
+                inc          tindx+1
+zpidx1          sta          (tindx),y
+                iny
+                bne          zpidx1
+                dec          tindx+1                   ;restore proper address
+                rts                                    ; that's all.
+**************************************************************
+*
+zipdata         lda          #0                        ; also is invalid and needs to be zeroed.
+                tay
+zipdat0         sta          (datptr),y                ;zero out data area
+                iny
+                bne          zipdat0
+                inc          datptr+1
+zpdat1          sta          (datptr),y
+                iny
+                bne          zpdat1
+                dec          datptr+1
+                rts
+*
+                page
+*
+posnew3         sta          bloknml                   ;get data block of new position
+                lda          (tindx),y                 ;(hi address)
+                dec          tindx+1
+rnewpos         sta          bloknmh
+                jsr          rfcbdat
+                bcs          pritz                     ;return any error
+                jsr          clrstats                  ;show whole chain is allocated
+svmark          ldy          fcbptr                    ;update position in file control block
+                iny
+                iny
+                ldx          #2
+svmrk1          lda          fcb+fcbmark,y             ; remember oldmark in case
+                sta          oldmark,x                 ; calling routine fails later
+                lda          tposll,x
+                sta          fcb+fcbmark,y
+                dey
+                dex                                    ;move 3 byte position marker
+                bpl          svmrk1
+*
+                clc                                    ;last, but not least, set up
+                lda          datptr                    ; indirect address to buffer page pointed
+                sta          posptr                    ; to by the current position marker.
+                lda          tposlh
+                and          #1
+                adc          datptr+1
+                sta          posptr+1
+pritz           rts                                    ;carry set indicates error!
+*
+*
+clrstats        ldy          fcbptr                    ;clear allocation states for data block
+                lda          fcb+fcbstat,y             ; and both levels of indexes.
+                and          #$ff-topalc-idxalc-datalc
+                sta          fcb+fcbstat,y             ;this says that either they exist currently
+                rts                                    ; or that they're unnecessary for current position.
+*
+                page
+*
+dirmark         cmp          #dirtyp                   ;is it a directory?
+                beq          dirpos                    ;yes...
+                lda          #cpterr                   ;no, there is a compatablity problem-
+                jsr          syserr                    ;the damn thing should of never been opened!
+*
+dirpos          lda          scrtch                    ;recover results of previous subtraction.
+                lsr          a                         ;use difference as counter as to how many
+                sta          cntent                    ; blocks must be read to get to new position.
+                lda          fcb+fcbmark+1,y           ;test for position direction.
+                cmp          tposlh                    ;carry indicates direction...
+                bcc          dirfwrd                   ; if set, position forward.
+dirvrse         ldy          #0                        ;otherwise, read directory file in reverse order.
+                jsr          dirpos1                   ;read previous block.
+                bcs          drposerr                  ;branch if anything goes wrong.
+                inc          cntent                    ;count up to 128
+                bpl          dirvrse                   ;loop if there is more blocks to pass over.
+                bmi          svmark                    ;branch always.
+*
+dirfwrd         ldy          #2                        ;position is forward from current position.
+                jsr          dirpos1                   ;read next directory block.
+                bcs          drposerr
+                dec          cntent
+                bne          dirfwrd                   ;loop if position not found in this block.
+                beq          svmark                    ;branch always.
+*
+dirpos1         lda          (datptr),y                ;get link address of previous or
+                sta          bloknml                   ; next directory block.
+                iny                                    ;but first be sure there is a link.
+                cmp          (datptr),y
+                bne          dirpos2                   ;branch if certain link exists
+                cmp          #0                        ;are bothe link bytes 0?
+                bne          dirpos2                   ;nope, just happen to be the same value.
+                lda          #eoferr                   ;something is wrong with this directory file!
+drposerr        sec                                    ;indicate error
+                rts
+*
+dirpos2         lda          (datptr),y                ;(high order block address)
+                sta          bloknmh
+*
+* drop into rfcbdat (read file's data block)
+*
+                page
+*
+* note: for directory positioning, no optimization has been done since
+*   since directory files will almost always be less than 6 blocks.
+*   if more speed is required or directory type files are to be used
+*   for other purposes requiring more blocks, then the recommended
+*   method is to call rfcbdat for the first block and go directly to
+*   device (via jmp (iounitl)) handler for subsequent accesses.
+* also note that no checking is done for read/write enable since a
+*   directory file can only be opened for read access.
+*
+rfcbdat         lda          #rdcmd                    ;set read command.
+                sta          dhpcmd
+                ldx          #datptr                   ;use x to point at address of data buffer
+                jsr          fileio1                   ;go do file input.
+                bcs          rdaterr                   ;return any error
+                ldy          fcbptr
+                lda          bloknml
+                sta          fcb+fcbdatb,y             ;save block number just read in fcb.
+                lda          bloknmh
+                sta          fcb+fcbdatb+1,y
+rdaterr         rts                                    ;carry set indicates error
+*
+rfcbidx         lda          #rdcmd                    ;prepare to read in index block.
+                sta          dhpcmd
+                ldx          #tindx                    ;point at address of current index buffer
+                jsr          fileio1                   ;go read index block.
+                bcs          rdfcberr                  ; report error
+                ldy          fcbptr
+                lda          bloknml
+                sta          fcb+fcbidxb,y             ;save block address of this index in fcb.
+                lda          bloknmh
+                sta          fcb+fcbidxb+1,y
+                clc
+rdfcberr        rts
+*
+wfcbfst1        lda          #wrtcmd                   ;set write mode for device
+                dfb          $2c                       ;skip next 2 bytes for pseudo-branch always to rwfst
+*
+rfcbfst         lda          #rdcmd                    ;set read mode for device
+rwfst           pha                                    ;save command
+                lda          #fcbfrst
+                ora          fcbptr                    ;add offset to fcbptr
+                tay
+                pla
+                ldx          #tindx                    ;read block into index portion of file buffer
+*
+* drop into dofileio
+*
+dofileio        sta          dhpcmd                    ;save command.
+                lda          fcb,y                     ;get disk block address from fcb.
+                sta          bloknml                   ;block zero not legal.
+                cmp          fcb+1,y
+                bne          fileio
+                cmp          #0                        ;are both bytes zero?
+                bne          fileio                    ;no, continue with request.
+                lda          #alcerr                   ;otherwise report allocation error.
+                jsr          sysdeath                  ;never returns...
+*
+                page
+fileio          lda          fcb+1,y                   ;get high address of disk block
+                sta          bloknmh
+fileio1         php                                    ;no interupts from here on out.
+                sei
+                lda          0,x                       ;get memory address of buffer from
+                sta          dbufpl                    ; zero page pointed to by
+                lda          1,x                       ; the x-register.
+                sta          dbufph                    ; and pass address to device handler
+                ldy          fcbptr
+                lda          fcb+fcbdevn,y             ;of course having the device number
+                sta          devnum                    ; would make the whole operation more meaningful...
+                lda          #$ff                      ;also,
+                sta          ioaccess                  ; set to indicate reg call made to dev handler.
+                lda          devnum                    ;transfer the device number for dispatcher to convert to unit number.
+                sta          unitnum
+                lda          #0
+                sta          serr                      ; clear global error value
+                jsr          dmgr                      ; call the driver
+                bcs          fioerr                    ;branch if error
+                plp                                    ;restore interupts.
+                clc
+                rts
+fioerr          plp                                    ;restore interupts
+                sec
+                rts
+*
+wfcbfst         equ          *                         ; first update the bitmap
+                jsr          upbmap
+                jmp          wfcbfst1                  ;and go write file's first block!
+*
+*
+wfcbdat         ldx          #datptr
+                lda          #fcbdatb                  ;point at memory address with x and disk address with y.
+                ora          fcbptr                    ;add offset to fcbptr
+                tay                                    ;and put it in y.
+                lda          #wrtcmd                   ;write data block.
+                jsr          dofileio
+                bcs          filioerr                  ; report any errors
+                lda          #$ff-datmod               ;mark data status as current.
+                jmp          fcbupdat
+*
+wfcbidx         equ          *
+                jsr          upbmap                    ; go update bitmap
+                ldx          #tindx                    ; point at address of index buffer
+                lda          #fcbidxb                  ; and block address of that index block.
+                ora          fcbptr
+                tay
+                lda          #wrtcmd
+                jsr          dofileio                  ;go write out index block.
+                bcs          filioerr                  ; report any errors
+                lda          #$ff-idxmod               ;mark index status as current.
+fcbupdat        ldy          fcbptr                    ;change status byte to
+                and          fcb+fcbstat,y             ; reflect successful disk file update.
+                sta          fcb+fcbstat,y             ;(carry is unaffected)
+filioerr        rts
+*
+*
+                page
+open            jsr          findfile                  ;first of all look up the file...
+                bcc          open0
+                cmp          #badpath                  ;is an attempt to open a root directory?
+                bne          erropn                    ;no, pass back error
+*
+open0           jsr          tstopen                   ;find out if any other files are writing
+                bcc          open1                     ; to this same file. (branch if not)
+errbusy         lda          #filbusy                  ;report shared access not allowed.
+erropn          sec
+                rts                                    ;return error.
+*
+*****************  see rev note #47  ***************
+*errcmpat lda #cpterr ;report file is incompatable!
+wrgstype        lda          #typerr                   ; report file is of wrong storage type!
+****************************************************
+                sec
+                rts
+*
+open1           ldy          fcbptr                    ;get address of first free fcb found
+                lda          fcbflg                    ;this byte indicates that an free fcb found if non zero.
+                bne          asgnfcb                   ; is available for use.
+                lda          #fcbfull                  ;report fcb full error.
+                sec
+                rts
+*
+asgnfcb         ldx          #$1f                      ;assign fcb, but first
+                lda          #0                        ; clean out any old rubbish left around...
+clrfcb          sta          fcb,y
+                iny
+                dex
+                bpl          clrfcb
+                lda          #fcbentn                  ;now begin claim by moving in file info
+                tax                                    ; use x as source index
+                ora          fcbptr                    ; and y as destination (fcb)
+                tay
+fcbownr         lda          d.dev-1,x                 ; move ownership information.
+                sta          fcb,y                     ;note: this code depends upon the defined
+                dey                                    ; order of both the fcb and directory entry
+                dex
+                bne          fcbownr                   ; buffer (d.). beware of changes!!! *************
+                lda          dfil+d.stor               ;get storage type.
+                lsr          a                         ;strip off file name length.
+                lsr          a
+                lsr          a                         ;(by dividing by 16)
+                lsr          a
+                tax                                    ;save in x for later type comparison
+                sta          fcb+fcbstyp,y             ; and in fcb for future access.
+                lda          dfil+d.attr               ;get files attributes and
+                and          #readen+writen            ; use it as a default access request.
+                cpx          #dirtyp                   ;if directory, don't allow write enable
+                bne          svattr1
+                and          #readen
+svattr1         sta          fcb+fcbattr,y
+                and          #writen                   ;check for write enabled requested.
+                beq          open3                     ;branch if read only open.
+                lda          totent                    ;otherwise, be sure no one else is reading same
+                bne          errbusy                   ; file (set up by tstopen).
+*
+open3           cpx          #tretyp+1                 ;is it a tree type file?
+                bcc          open4                     ;test for further compatablity. it must
+                cpx          #dirtyp                   ; be either a tree or a directory.
+******************  see rev note #47  ************
+* bne errcmpat ;report incompatable.
+                bne          wrgstype                  ; report file is of wrong storage type.
+**************************************************
+open4           ldx          #6                        ;move address of first block of file,
+open5           sta          bloknmh                   ; end of file, and current usage count.
+                lda          fcbptr
+                ora          ofcbtbl,x                 ;this is done via a translation
+                tay                                    ; table between directory info and fcb.
+                lda          dfil+d.frst,x
+                sta          fcb,y
+                dex                                    ;has all info been moved?
+                bpl          open5
+                sta          bloknml                   ;last loop stored hi addr of frst block.
+                ldy          fcbptr
+                lda          cntent                    ;this was set up by 'tstopen'.............
+                sta          fcb+fcbrefn,y             ;claim fcb for this file.
+*
+                jsr          alcbuffr                  ;go allocate buffer in memtables.
+                bcs          erropen2                  ;give up if any errors occurr.
+                jsr          fndfcbuf                  ;returns address of bufs in data & index pointers.
+                lda          level                     ;mark level at which
+                sta          fcb+fcblevl,y             ; file was opened
+                lda          fcb+fcbstyp,y             ;file must be positioned to beginning.
+                cmp          #tretyp+1                 ;is it a tree file?
+                bcs          opndir                    ;no, assume it's a directory.
+                lda          #$ff                      ;fool the position routine into giving
+                sta          fcb+fcbmark+2,y           ; a valid position with preloaded data, etc.
+                ldy          #2                        ;set desired position to zero.
+                lda          #0
+opnpos1         sta          tposll,y
+                dey
+                bpl          opnpos1
+                jsr          rdposn                    ;let tree position routine do the rest.
+                bcc          opendone                  ;branch if successful.
+*
+                page
+erropen2        pha                                    ;save error code.
+                ldy          fcbptr                    ;return buffer to free space
+                lda          fcb+fcbfbuf,y
+                beq          erropen3                  ;branch if no bufnum.
+                jsr          relbuffr                  ;doesn't matter if it was never allocated.
+                ldy          fcbptr                    ;since error was encountered before file
+erropen3        lda          #0                        ; was successfully opened, then
+                sta          fcb+fcbrefn,y             ; its necessary to release fcb.
+                pla
+                sec
+                rts
+*
+opndir          jsr          rfcbdat                   ;read in first block of directory file.
+                bcs          erropen2                  ;return any error after freeing buffer & fcb
+opendone        ldx          vcbptr                    ;index to volume control block
+                inc          vcb+vcbopnc,x             ;add 1 to the number of files currently open.
+                lda          vcb+vcbstat,x             ;and indicate that this volume has
+                ora          #$80                      ; at least 1 file active.
+                sta          vcb+vcbstat,x
+                ldy          fcbptr                    ;index to file control block
+                lda          fcb+fcbrefn,y             ;return reference number to user.
+                ldy          #c.outref
+                sta          (par),y
+                clc                                    ;indicate successful open!
+                rts                                    ;all done...
+                page
+tstopen         lda          #0
+                sta          cntent                    ;this temp returns the refnum of a free fcb.
+                sta          totent                    ;this is used as a flag to indicate file is already open.
+                sta          fcbflg                    ;this is a flag to indicate a free fcb is available.
+*
+tstopn1         tay                                    ;index to next fcb
+                ldx          fcbflg                    ;test for free fcb found.
+                bne          tstopn2                   ;branch if already found.
+                inc          cntent
+tstopn2         lda          fcb+fcbrefn,y             ;is this fcb in use?
+                bne          chkactv                   ;branch if it is.
+                txa                                    ;if not, should we claim it?
+                bne          tsnxfcb                   ;branch if free fcb already found.
+                sty          fcbptr                    ;save index to free fcb.
+                lda          #$ff                      ;set fcb flag to indicate free fcb found.
+                sta          fcbflg
+                bne          tsnxfcb                   ;branch always to test next fcb.
+*
+chkactv         tya                                    ;add offset to index to ownership info.
+                ora          #fcbentn
+                tay                                    ;put it back in y.
+                ldx          #fcbentn                  ;index to directory entry owner info.
+whowns          lda          fcb,y
+                cmp          d.dev-1,x                 ;all bytes must match to say that its
+                bne          tsnxfcb                   ; the same file again.
+                dey                                    ;index to next lower bytes.
+                dex
+                bne          whowns                    ;loop to check all owner info.
+                inc          totent                    ;file is already open,
+                lda          fcb+fcbattr,y             ;now see if its already opened for write
+                and          #writen                   ; if so, report file busy (with carry set).
+                beq          tsnxfcb                   ;branch if this file is read access only.
+                sec
+                rts
+*
+tsnxfcb         tya                                    ;calc position of next fcb.
+                and          #$e0                      ;first strip any posible index offsets.
+                clc
+                adc          #$20                      ;bump to next fcb.
+                bne          tstopn1                   ;branch if more to compare.
+                clc                                    ;report no conflicts.
+                rts
+*
+
+; ####################################################################################################
+; #   END OF FILE:  POSN.OPEN
+; #   LINES      :  571
+; #   CHARACTERS :  33547
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

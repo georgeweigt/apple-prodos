@@ -1,0 +1,29 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  PLDR
+; ####################################################################################################
+
+*
+                skp          1
+rtbl            equ          $10
+src             equ          $12
+dst             equ          $14
+cnt             equ          $16
+cde             equ          $18
+ecde            equ          $1a
+machid          equ          $bf98
+                org          $2000
+                incl         /mli.2/proldr
+                incl         /mli.2/devsrch
+                incl         /mli.2/reloc
+                ds           $27ff-*,0
+doramdsk        nop
+zzzend          equ          *
+
+; ####################################################################################################
+; #   END OF FILE:  PLDR
+; #   LINES      :  16
+; #   CHARACTERS :  504
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

@@ -1,0 +1,387 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  CLOSE.EOF
+; ####################################################################################################
+
+                page
+close           ldy          #c.refnum                 ;close all?
+                lda          (par),y
+                bne          close1                    ;no, just one of 'em
+                sta          cferr                     ; clear global close error
+                lda          #0                        ;begin at the beginning.
+clsall1         sta          fcbptr                    ;save current low byte of pointer
+                tay                                    ; fetch the level at which
+                lda          fcb+fcblevl,y             ; file was opened
+                cmp          level                     ; test against current global level
+                bcc          nxtclos                   ; dont close if files level is < global level
+                lda          fcb+fcbrefn,y             ;is this reference file open?
+                beq          nxtclos                   ;no, try next.
+                jsr          flush2                    ;clean it out...
+                bcs          closerr                   ; return flush errors
+                jsr          close2                    ;update fcb & vcb
+                ldy          #c.refnum
+                lda          (par),y
+                beq          nxtclos                   ; no err if close all
+                bcs          closerr
+nxtclos         lda          fcbptr                    ;bump pointer to next file control block.
+                clc
+                adc          #$20
+                bcc          clsall1                   ;branch if within same page.
+                lda          cferr                     ; on final close of close all report logged errors
+                beq          closend                   ; branch if errors
+                rts                                    ;carry already set (see bcc)
+*
+close1          jsr          flush1                    ;flush file first (including updating bit map)
+                bcs          closerr                   ;report errors immediately!!
+close2          ldy          fcbptr
+                lda          fcb+fcbfbuf,y             ;release file buffer
+                jsr          relbuffr
+                bcs          closerr
+                lda          #0
+                ldy          fcbptr
+                sta          fcb+fcbrefn,y             ;free file control block too.,
+                lda          fcb+fcbdevn,y
+                sta          devnum                    ;go look for associated vcb.
+                jsr          fnddvcb
+                ldx          vcbptr                    ;get vcbptr
+                dec          vcb+vcbopnc,x             ;indicate one less file open.
+                bne          closend                   ;branch if that wasn't the last...
+                lda          vcb+vcbstat,x
+                and          #$7f                      ;strip 'files open' bit
+                sta          vcb+vcbstat,x
+closend         clc
+                rts
+closerr         bcs          flsherr                   ; don't report closall err now
+                page
+flush           ldy          #c.refnum                 ;flush all?
+                lda          (par),y
+                bne          flush1                    ;no, just one of 'em
+                sta          cferr                     ; clear global flush error
+                lda          #0                        ;begin at the beginning.
+flshal1         sta          fcbptr                    ;save current low byte of pointer
+                tay                                    ;index to reference number
+                lda          fcb+fcbrefn,y             ;is this reference file open?
+                beq          nxflush                   ;no, try next.
+                jsr          flush2                    ;clean it out...
+                bcs          flsherr                   ;return any errors
+*
+nxflush         lda          fcbptr                    ;bump pointer to next file control block.
+                clc
+                adc          #$20
+                bcc          flshal1                   ;branch if within same page.
+flushend        clc
+                lda          cferr                     ; on last flush of a flush(0)
+                beq          f3                        ; branch if no logged errors
+                sec                                    ; report error now
+f3              rts
+*
+flush2          jsr          fndfcbuf                  ;must set up associated vcb an buffer locations first.
+                bcc          flush2a                   ;branch if no error encountered.
+flsherr         jmp          glberr                    ; check for close or flush all
+*
+flush1          lda          #0                        ; clear
+                sta          cferr                     ; global error for normal refnum flush
+                jsr          findfcb                   ;set up pointer to fcb user references
+                bcs          flsherr                   ;return any errors
+flush2a         equ          *                         ;test to see if file is
+                lda          fcb+fcbattr,y             ;modified. first test write enabled.
+                and          #writen
+                beq          flushend                  ;branch if 'read only'
+                lda          fcb+fcbdirty,y            ; see if eof has been modified
+                bmi          flush2b                   ; branch if it has
+                jsr          gfcbstat                  ;now test for data modified.
+                and          #usemod+eofmod+datmod     ; was written to while it's been open?
+                beq          flushend                  ;branch if file not modified.
+flush2b         jsr          gfcbstat                  ;now test for data modified.
+                and          #datmod                   ;does current data buffer need to be
+                beq          flush3                    ; written? branch if not.
+                jsr          wfcbdat                   ;if so, go write it stupid!
+                bcs          flsherr
+flush3          jsr          gfcbstat                  ;check to see if the index block (tree files only)
+                and          #idxmod                   ; needs to be written.
+                beq          flush4                    ;branch if not...
+                jsr          wfcbidx
+                bcs          flsherr                   ;return any errors.
+                page
+*
+flush4          lda          #fcbentn                  ;now prepare to update directory
+                tax
+                ora          fcbptr
+                tay
+ownrmov         lda          fcb,y                     ;note: this code depends on the
+                sta          d.dev-1,x                 ; defined order of the file control
+                dey                                    ; block and the temporary directory area in 'workspc'! *************
+                dex
+                bne          ownrmov
+                sta          devnum
+                lda          d.head                    ;read the directory header for this file
+                ldx          d.head+1
+                jsr          rdblk                     ;read it into the general purpose buffer
+                bcs          flsherr                   ;branch if error.
+                jsr          movhed0                   ;move header info.
+                lda          d.entblk                  ;get address of directory block that
+                ldy          d.entblk+1                ; contains the file entry.
+                cmp          d.head                    ;test to see if it's the same block that
+                bne          flsheblk                  ; the header is in. branch if not.
+                cpy          d.head+1
+                beq          flush5                    ;branch if header block = entry block.
+flsheblk        sta          bloknml
+                sty          bloknmh
+                jsr          rdgbuf                    ;get block with file entry in general buffer.
+flush5          jsr          entcalc                   ;set up pointer to entry
+                jsr          moventry                  ;move entry to temp entry buffer in 'workspc'
+                ldy          fcbptr                    ;update 'blocks used' count.
+                lda          fcb+fcbuse,y
+                sta          dfil+d.usage
+                lda          fcb+fcbuse+1,y
+                sta          dfil+d.usage+1            ;hi byte too...
+                ldx          #0                        ;and move in end of file mark whether
+eofupdte        lda          fcb+fcbeof,y              ; we need to or not.
+                sta          dfil+d.eof,x
+                inx                                    ;move all three bytes.
+                cpx          #3
+                beq          eofup1
+                lda          fcb+fcbfrst,y             ;also move in the address of
+                sta          dfil+d.frst-1,x           ; the file's first block since
+                iny                                    ; it might have changed since the file
+                bne          eofupdte                  ; first opened. branch always taken.
+*
+                page
+eofup1          lda          fcb+fcbstyp-2,y           ;the last thing to update is storage type (y=fcbptr+2).
+                asl          a                         ;(shift it into the hi nibble)
+                asl          a
+                asl          a
+                asl          a
+                sta          scrtch
+                lda          dfil+d.stor               ;get old type byte (it might be the same)
+                and          #$f                       ;strip off old type
+                ora          scrtch                    ;add in the new type,
+                sta          dfil+d.stor               ;and put it away.
+                jsr          drevise                   ;go update directory!
+                bcs          flusherr
+                ldy          fcbptr                    ; mark
+                lda          fcb+fcbdirty,y            ; fcb/directory
+                and          #$ff-fcbmod               ; as
+                sta          fcb+fcbdirty,y            ; undirty
+                lda          d.dev                     ; see if bitmap should be written.
+                cmp          bmadev                    ;is it in same as current file?
+                bne          flshend1                  ;yes, put it on the disk if necessary.
+                jsr          upbmap                    ;go put it away.
+                bcs          flusherr
+flshend1        clc
+                rts
+flusherr        equ          *                         ; drop into glberr
+*
+glberr          equ          *                         ; report error immediately
+* only if not a close all or flush all
+                ldy          #c.refnum
+                pha
+                lda          (par),y
+                bne          glberr1                   ; not an 'all' so report now
+                clc
+                pla
+                sta          cferr                     ; save for later
+                rts
+glberr1         pla
+                rts
+*
+gfcbstat        ldy          fcbptr                    ;index to fcb.
+                lda          fcb+fcbstat,y             ;return status byte.
+                rts                                    ;that is all...
+*
+seterr          lda          #accserr
+                sec
+eofretn         rts
+                page
+seteof          jsr          gfcbstyp                  ;only know how to move eof of tree, sapling, or seed.
+                cmp          #tretyp+1
+                bcs          seterr                    ;branch if other than tree
+                asl          a
+                asl          a
+                asl          a
+                asl          a
+                sta          stortype                  ;may be used later for trimming the tree...
+                lda          fcb+fcbattr,y             ;now check to insure write is enabled.
+                and          #writen                   ;can we set new eof?
+                beq          seterr                    ;nope, access error.
+                jsr          tstwprot                  ;find out if mod is posible (hardware write protect)
+                bcs          seterr
+                ldy          fcbptr                    ; save old eof
+                iny
+                iny
+                ldx          #2                        ; so it can be seen
+setsave         lda          fcb+fcbeof,y              ; whether blocks need
+                sta          oldeof,x                  ; to be released
+                dey                                    ; upon
+                dex                                    ; contraction
+                bpl          setsave                   ; all three bytes of the eof
+                ldy          #c.eof+2
+                ldx          #2
+neofpos         lda          (par),y                   ;position mark to new eof
+                sta          tposll,x
+                dey
+                dex
+                bpl          neofpos
+                ldx          #2                        ; point to third byte
+purtest         lda          oldeof,x                  ; see if eof moved backwards
+                cmp          tposll,x                  ; so blocks can
+                bcc          eofset                    ; be released (branch if not)
+                bne          purge                     ; branch if blocks to be released
+                dex
+                bpl          purtest                   ; all three bytes
+eofset          ldy          #c.eof+2
+                ldx          fcbptr                    ;place new end of file into fcb.
+                inx
+                inx
+eofset1         lda          (par),y
+                sta          fcb+fcbeof,x
+                dex
+                dey
+                cpy          #c.eof                    ;all three bytes moved?
+                bcs          eofset1                   ;branch if not...
+                jmp          fcbused                   ;mark fcb as dirty... all done.
+*
+purge           jsr          flush1                    ;make sure file is current.
+                bcs          eofretn
+                ldx          datptr+1                  ;restore pointer to index block
+                inx
+                inx                                    ;(zero page conflict with dirptr)
+                stx          tindx+1
+                ldx          datptr
+                stx          tindx
+                ldy          fcbptr                    ;find out if eof < mark.
+                iny
+                iny
+                ldx          #2
+neoftst         lda          fcb+fcbmark,y
+                cmp          tposll,x                  ;compare until not equal or carry clear
+                bcc          seteof1                   ;branch if eof>mark
+                bne          seteof0                   ;branch if eof<mark
+                dey
+                dex
+                bpl          neoftst                   ;loop on all three bytes
+seteof0         ldy          fcbptr
+                ldx          #0
+fakeof          lda          tposll,x                  ;fake position, correct position
+                sta          fcb+fcbmark,y
+                iny                                    ; will be made below...
+                inx                                    ;move all three bytes
+                cpx          #3
+                bne          fakeof
+*
+*
+seteof1         jsr          tkfrecnt                  ; force proper free block count before releasing blocks
+                lda          tposll                    ;now prepare for purge of excess blocks..
+                sta          dseed                     ;all blocks and bytes beyond new eof
+                lda          tposlh                    ; must be zeroed!
+                sta          dsap
+                and          #1
+                sta          dseed+1
+                lda          tposhi
+                lsr          a
+                sta          dtree
+                ror          dsap                      ;pass position in terms of block & bytes
+                lda          dseed                     ;now adjust for boundarys of $200
+                ora          dseed+1
+                bne          seteof3                   ;branch if no adjustment necessary
+                lda          dsap                      ;get correct block positions for sap and
+                sec                                    ; tree levels.
+                sbc          #1
+                sta          dsap                      ;deallocate for last (phantom) block.
+                lda          #2                        ;and don't modify last data block.
+                bcs          seteof2                   ;branch if tree level un affected.
+                dec          dtree                     ;but if it is affected, make sure neweof#0
+                bpl          seteof2                   ;branch if new eof not zero
+                lda          #0                        ;otherwise, just make a nul seed out of it.
+                sta          dtree
+                sta          dsap
+seteof2         sta          dseed+1
+seteof3         ldy          fcbptr                    ;also must pass file's first block addr.
+                lda          fcb+fcbfrst,y
+                sta          firstbl
+                lda          fcb+fcbfrst+1,y
+                sta          firstbh
+                lda          #0                        ;lastly, number of blocks to be
+                sta          deblock                   ; freed should be initialized.
+                sta          deblock+1
+                jsr          detree                    ;go defoliate...
+                php                                    ;save any error status until
+                pha                                    ;fcb is cleaned up!
+                sec
+                ldy          fcbptr
+                ldx          #0
+adjfcb          lda          firstbl,x
+                sta          fcb+fcbfrst,y             ;move in posible new first file block addr.
+                lda          fcb+fcbuse,y              ;adjust usage count also
+                sbc          deblock,x
+                sta          fcb+fcbuse,y
+                iny
+                inx
+                txa
+                and          #1                        ;test for both bytes adjusted
+                bne          adjfcb                    ; without disturbing carry.
+                lda          stortype                  ;get posibly modified storage type
+                lsr          a
+                lsr          a
+                lsr          a
+                lsr          a
+                ldy          fcbptr                    ;save it in fcb
+                sta          fcb+fcbstyp,y
+                jsr          clrstats                  ;make it look as though position has
+                jsr          dvcbrev                   ; nothing allocated, update total blocks in vcb.
+                ldy          fcbptr                    ;now correct position stuff.
+                iny
+                iny
+                ldx          #2
+corctpos        lda          fcb+fcbmark,y             ;tell rdposn to go to correct
+                sta          tposll,x
+                eor          #$80                      ; position from incorrect place.
+                sta          fcb+fcbmark,y
+                dey
+                dex
+                bpl          corctpos
+                jsr          rdposn                    ;go do it!!!
+                bcc          purge1                    ;branch if no error.
+                tax                                    ;otherwise report latest error.
+                pla
+                plp
+                txa                                    ;restore latest error code to stack
+                sec
+                php
+                pha                                    ;save new error.
+purge1          equ          *                         ;mark file as in need of a flush and
+                jsr          eofset                    ;update fcb with new end of file
+                jsr          flush1                    ;now go do flush
+                bcc          purge2                    ;branch if no error.
+                tax                                    ;save latest error.
+                pla                                    ;clean previous error off stack
+                plp
+                txa                                    ;restore latest error code to stack
+                sec                                    ;set the carry to show error condition
+                php                                    ;restore error status to stack
+                pha                                    ;and the error code.
+purge2          equ          *
+                pla                                    ;report any errors that may have cropped up.
+                plp
+                rts
+*
+*
+geteof          ldx          fcbptr                    ;index to end of file mark
+                ldy          #c.eof                    ;and index to users call parameters
+outeof          lda          fcb+fcbeof,x
+                sta          (par),y
+                inx
+                iny
+                cpy          #c.eof+3
+                bne          outeof                    ;loop until all three bytes are moved.
+                clc                                    ;no errors
+                rts
+*
+
+; ####################################################################################################
+; #   END OF FILE:  CLOSE.EOF
+; #   LINES      :  374
+; #   CHARACTERS :  21464
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

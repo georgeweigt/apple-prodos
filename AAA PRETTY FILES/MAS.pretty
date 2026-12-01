@@ -1,0 +1,18 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  MAS
+; ####################################################################################################
+
+* PRODOS KERNEL 1.0 UNIVERSAL BOOT AND
+* VIRGIN DIRECTORY
+* 04-APR-83
+                INCLUDE      MLI.SRC/BOOT.SRC
+                INCLUDE      MLI.SRC/PRODIR
+
+; ####################################################################################################
+; #   END OF FILE:  MAS
+; #   LINES      :  5
+; #   CHARACTERS :  155
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

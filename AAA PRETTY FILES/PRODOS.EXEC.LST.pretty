@@ -1,0 +1,20 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  PRODOS.EXEC.LST
+; ####################################################################################################
+
+NEW
+-/prodos16/asm816/asm816,L.MLI,MLI.0,L=77/prodos16/mli/mli.list
+-/prodos16/asm816/asm816,L.XRW,XRW.0,L=77/prodos16/mli/xrw.list
+-/prodos16/asm816/asm816,L.TCLOCK,TCLOCK.0,L=77/prodos16/mli/tclock.list
+-/prodos16/asm816/asm816,L.CCLOCK,CCLOCK.0,L=77/prodos16/mli/cclock.list
+-/prodos16/asm816/asm816,L.RAM,RAM.0,L=77/prodos16/mli/ram.list
+-/prodos16/asm816/asm816,L.SEL,SEL.0,L=77/prodos16/mli/sel.list
+
+; ####################################################################################################
+; #   END OF FILE:  PRODOS.EXEC.LST
+; #   LINES      :  7
+; #   CHARACTERS :  399
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

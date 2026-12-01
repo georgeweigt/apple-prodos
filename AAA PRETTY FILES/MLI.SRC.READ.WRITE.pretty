@@ -1,0 +1,628 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  READ.WRITE
+; ####################################################################################################
+
+                page
+read            jsr          mvdbufr                   ;first transfer  buffer adr & request count
+                jsr          mvcbytes                  ; to a more accessable location, also get fcbattr, clc.
+                pha                                    ;save attributes for now.
+                jsr          calcmrk                   ;calc mark after read, test mark>eof
+                pla                                    ;carry set indicates end mark>eof
+                and          #readen                   ;test for read enabled first.
+                bne          read1                     ;branch if ok to read
+                lda          #accserr                  ;report illegal access.
+                bne          gofix1                    ;branch always taken.
+                skp          1
+read1           bcc          read2                     ;branch if result mark<eof.
+;adjust request to read up to (but not including) end of file.
+                ldy          fcbptr
+                lda          fcb+fcbeof,y              ;result= (eof-1)-position
+                sbc          tposll
+                sta          cbytes
+                sta          rwreql
+                lda          fcb+fcbeof+1,y
+                sbc          tposlh
+                sta          cbytes+1
+                sta          rwreqh
+                ora          cbytes                    ;if both bytes are zero, report eof error.
+                bne          read3
+                lda          #eoferr
+gofix1          jmp          errfix1
+                skp          1
+read2           lda          cbytes
+                ora          cbytes+1
+                bne          read3                     ;branch if read request definitely non-zero.
+gorddne         jmp          rwdone                    ;do nothing.
+                skp          1
+read3           jsr          valdbuf                   ;validate user's data buffer range.
+                bcs          gofix1                    ;branch if memory conflict.
+                jsr          gfcbstyp                  ;get storage type.
+                cmp          #tretyp+1                 ;now find if it's a tree or other.
+                bcc          tread                     ;branch if a tree file.
+                jmp          dread                     ;othewise assume it's a directory.
+                skp          1
+tread           jsr          rdposn                    ;get data pointer set up.
+                bcs          gofix1                    ;report any errors
+                jsr          preprw                    ;test for newline, sets up for partial read.
+                jsr          readpart                  ;move current data buffer contents to user area
+                bvs          gorddne                   ;branch if request is satisfied.
+                bcs          tread                     ;carry set indicates newline is set.
+                lda          rwreqh                    ;find out how many blocks are to be read
+                lsr          a                         ;if less than two, then do it the slow way.
+                beq          tread
+                sta          bulkcnt                   ;save bulk block count.
+                jsr          gfcbstat                  ;make sure current data area doesn't need writing before
+                and          #datmod                   ; resetting pointer to read directly into
+                bne          tread                     ; user's area. branch if data need to be written
+                sta          ioaccess                  ; to force first call thru all device handler checking.
+                lda          usrbuf                    ;make the data buffer the user's space.
+                sta          datptr
+                lda          usrbuf+1
+                sta          datptr+1
+                page
+rdfast          jsr          rdposn                    ;get next block directly into user space.
+                bcs          errfix                    ;branch on any error.
+rdfast0         inc          datptr+1                  ;bump all pointers by 512 (one block)
+                inc          datptr+1
+                dec          rwreqh
+                dec          rwreqh
+                inc          tposlh
+                inc          tposlh
+                bne          rdfast1                   ;branch if position does not get to a 64k boundary.
+                inc          tposhi                    ;otherwise, must chect for a 128k boundary
+                lda          tposhi                    ; set carry if mod 128k has been reached
+                eor          #1
+                lsr          a
+rdfast1         dec          bulkcnt                   ;have we read all we can fast?
+                bne          rdfast2                   ;branch if more to read.
+                jsr          fxdatptr                  ;go fix up data pointer to xdos buffer.
+                lda          rwreql                    ;test for end of read.
+                ora          rwreqh                    ;are both zero?
+                beq          rwdone
+                bne          tread                     ;no, read last partial block.
+*
+rdfast2         bcs          rdfast
+                lda          tposhi                    ;get index to next block address
+                lsr          a
+                lda          tposlh
+                ror          a
+                tay                                    ;index to address is int(pos/512)
+                lda          (tindx),y                 ;get low address
+                sta          bloknml
+                inc          tindx+1
+                cmp          (tindx),y                 ;are both hi and low address the same?
+                bne          realrd                    ;no, it's a real block address.
+                cmp          #0                        ;are both bytes zero?
+                bne          realrd                    ; nope -- must be real data
+                sta          ioaccess                  ; don't do repeatio just after sparse
+                beq          nostuf                    ; branch always (carry set)
+realrd          lda          (tindx),y                 ;get high address byte
+                clc
+nostuf          dec          tindx+1
+                bcs          rdfast                    ;branch if no block to read
+                sta          bloknmh
+                lda          ioaccess                  ;has first call gone to device yet?
+                beq          rdfast                    ;nope, go thru normal route...
+                clc
+                php                                    ;interupts cannot occur while calling dmgr
+                sei
+                lda          datptr+1                  ;reset hi buffer address for device handler
+                sta          dbufph
+                jsr          dmgr
+                bcs          errfx00                   ;branch if error
+                plp
+                bcc          rdfast0                   ;no errors, branch always.
+                page
+errfx00         plp                                    ;restore interupts.
+errfix          pha                                    ;save error code
+                jsr          fxdatptr                  ;go restore data pointers, etc...
+                pla
+errfix1         pha                                    ;save error code
+                jsr          rwdone                    ;pass back number of bytes actually read.
+                pla
+                sec                                    ;report error
+                rts
+*
+                skp          1
+rwdone          ldy          #c.trnscnt                ;return total number of bytes actually read
+                sec                                    ; this is derived from cbytes-rwreq
+                lda          cbytes
+                sbc          rwreql
+                sta          (par),y
+                iny
+                lda          cbytes+1
+                sbc          rwreqh
+                sta          (par),y
+                jmp          rdposn                    ;leave with valid position in fcb.
+*
+preprw          ldy          fcbptr                    ;adjust pointer to user's buffer to
+                sec                                    ;make the transfer
+                lda          usrbuf
+                sbc          tposll
+                sta          usrbuf
+                bcs          preprw1                   ;branch if no adjustment to hi addr. needed.
+                dec          usrbuf+1
+preprw1         lda          fcb+fcbnlmsk,y            ;test for new line enabled.
+                clc
+                beq          nonewlin                  ;branch if newline is not enabled
+                sec                                    ;carry set indicates newline enabled.
+                sta          nlmask
+                lda          fcb+fcbnewl,y             ;move newline character to more
+                sta          nlchar                    ; accessable spot.
+nonewlin        ldy          tposll                    ;get index to first data
+                lda          datptr                    ;reset low order of posptr to beginning of page.
+                sta          posptr
+                ldx          rwreql                    ;and lastly get low order count of requested bytes.
+                rts                                    ;return statuses...
+*
+readpart        txa                                    ;(x contains low count of bytes to move)
+                bne          rdpart0                   ;branch if request is not a even pages
+                lda          rwreqh                    ;a call of zero bytes should never get here!
+                beq          setrdne                   ;branch if nothin' to do.
+                dec          rwreqh
+rdpart0         dex
+rdpart          lda          (posptr),y                ;move data to user's buffer
+                sta          (usrbuf),y                ; one byte at a time.
+*
+*************** see rev note #48 *************
+*
+* the following 4 commented out lines are the original code...
+* txa ;note: this routine is coded to be
+* beq endrqchk ; fastest when newline is disabled.
+*rdpart1 bcs tstnewl ;branch if new line needs to be tested.
+*rdpart2 dex
+                bcs          tstnewl                   ; let's test for newline first!
+rdpart2         txa                                    ; note: x must be unchanged from tstnewl!
+                beq          endrqchk                  ; see if read request is satisfied...
+rdpart1         equ          *                         ; continue
+***********************************************
+                dex                                    ; dec # of bytes left to move.
+                iny                                    ;page crossed?
+                bne          rdpart                    ;no. move next byte.
+                lda          posptr+1                  ;test for end of buffer
+                inc          usrbuf+1                  ; but first adjust user buffer pointer
+                inc          tposlh                    ; and position.
+                bne          rdpart3
+                inc          tposhi
+rdpart3         inc          posptr+1                  ;and sos buffer high address.
+                eor          datptr+1                  ;(carry has been cleverly undisturbed.)
+                beq          rdpart                    ;branch if more to read in buffer.
+                clv                                    ;indicate not finished.
+                bvc          rdprtdne                  ;branch always.
+*
+endrqchk        lda          rwreqh
+                beq          rdrqdne                   ;branch if reqest satisfied.
+                iny                                    ;done with this block of data?
+                bne          endrchk1                  ;no, adjust high byte of request.
+                lda          posptr+1                  ;maybe- check for end of block buffer.
+                eor          datptr+1                  ;(don't disturb carry)
+                bne          endrchk2                  ;branch if hi count can be dealt with next time.
+endrchk1        dec          rwreqh
+endrchk2        dey                                    ;restore proper value to 'y'
+                jmp          rdpart1
+*
+tstnewl         lda          (posptr),y                ;get last byte transfered again.
+                and          nlmask                    ;only bits on in mask are significant.
+                eor          nlchar                    ;have we matched newline character?
+                bne          rdpart2                   ;no, read next.
+rdrqdne         iny                                    ;adjust position.
+                bne          setrdne
+                inc          usrbuf+1                  ;bump pointers.
+                inc          tposlh
+                bne          setrdne
+                inc          tposhi
+setrdne         bit          setvflg                   ;(set v flag)
+rdprtdne        sty          tposll                    ;save low position
+                bvs          rdone1
+                inx                                    ;leave request as +1 for next call
+rdone1          stx          rwreql                    ;and remainder of request count.
+                php                                    ;save statuses
+                clc                                    ;adjust user's low buffer address
+                tya
+                adc          usrbuf
+                sta          usrbuf
+                bcc          rdpart4
+                inc          usrbuf+1                  ;adjust hi address as needed.
+rdpart4         plp                                    ;restore return statuses
+setvflg         rts                                    ;(this byte <$60> is used to set v flag)
+*
+fxdatptr        lda          datptr                    ;put current user buffer
+                sta          usrbuf                    ; address back to normal
+                lda          datptr+1
+                sta          usrbuf+1                  ;bank pair byte should be moved also.
+                ldy          fcbptr                    ;restore buffer address
+                jmp          fndfcbuf
+*
+                page
+*
+* read directory file...
+*
+dread           jsr          rdposn
+                bcs          errdrd                    ;pass back any errors
+                jsr          preprw                    ;prepare for transfer.
+                jsr          readpart                  ;move data to user's buffer
+                bvc          dread                     ;repeat until request is satisfied.
+                jsr          rwdone                    ;update fcb as to new position.
+                bcc          dredone                   ;branch if all is well.
+                cmp          #eoferr                   ;was last read to end of file?
+                sec                                    ;anticipate some other problem
+                bne          drederr                   ;branch if not eof error.
+                jsr          svmark
+                jsr          zipdata                   ;clear out data block.
+                ldy          #0                        ;provide dummy back pointer for future re-position
+                ldx          fcbptr                    ;get hi byte of last block.
+dred1           lda          fcb+fcbdatb,x
+                sta          (datptr),y
+                lda          #0                        ;mark current block as imposible.
+                sta          fcb+fcbdatb,x
+                inx
+                iny                                    ;bump indexes to do both hi & low bytes.
+                cpy          #2
+                bne          dred1
+dredone         clc                                    ;indicate no error
+drederr         rts
+*
+errdrd          jmp          errfix1                   ;report how much we could transfer before error.
+*
+mvcbytes        ldy          #c.reqcnt                 ;move request count
+                lda          (par),y                   ;to a more accessable location.
+                sta          cbytes
+                sta          rwreql
+                iny
+                lda          (par),y
+                sta          cbytes+1
+                sta          rwreqh
+                ldy          fcbptr                    ;also return y=val(fcbptr),
+                lda          fcb+fcbattr,y             ; and a=attributes
+                clc                                    ;and carry clear...
+                rts
+*
+mvdbufr         ldy          #c.datbuf                 ;move pointer to users buffer to bfm
+                lda          (par),y
+                sta          usrbuf                    ; z-page area.
+                iny
+                lda          (par),y
+                sta          usrbuf+1
+gfcbstyp        ldy          fcbptr                    ;also return storage type.
+                lda          fcb+fcbstyp,y
+                rts
+*
+calcmrk         ldx          #0                        ;this subroutine adds the requested byte
+                ldy          fcbptr
+                clc
+calcmrk1        lda          fcb+fcbmark,y             ; count to mark, and returns sum
+                sta          tposll,x                  ; in scrtch and also returns mark in tpos.
+                sta          oldmark,x                 ; and oldmark.
+                adc          cbytes,x
+                sta          scrtch,x                  ;on exit: y, x, a=unknown
+                txa                                    ; carry set indicates scrtch>eof.
+                eor          #2                        ;(cbytes+2 always = 0)
+                beq          eoftest
+                iny
+                inx
+                bne          calcmrk1                  ;branch always
+eoftest         lda          scrtch,x                  ; new mark in scrtch!
+                cmp          fcb+fcbeof,y              ;is new position > eof?
+                bcc          eoftst1                   ;no, proceed.
+                bne          eoftst1                   ;yes, adjust 'cbytes' request
+                dey
+                dex                                    ;have we compared all tree bytes?
+                bpl          eoftest                   ;no, test next lowest.
+eoftst1         rts
+                skp          2
+werreof         jsr          plus2fcb                  ;reset eof to pre-error position.
+weof1           lda          oldeof,x                  ;place oldeof back into fcb.
+                sta          fcb+fcbeof,y
+                lda          oldmark,x                 ;also reset mark to last best write position.
+                sta          fcb+fcbmark,y
+                sta          scrtch,x                  ;and copy mark to scrtch for test of
+                dey                                    ; eof less than mark.
+                dex
+                bpl          weof1
+                jsr          plus2fcb                  ;get pointers to test eof<mark
+                jsr          eoftest                   ;carry set means mark>eof!!
+* drop into wadjeof to adjust eof to mark if necessary.
+                skp          1
+wadjeof         jsr          plus2fcb                  ;get y=fcbptr+2, x=2, a=y
+wadj1           lda          fcb+fcbeof,y              ;copy eof to oldeof
+                sta          oldeof,x
+                bcc          wadj2                     ;and if carry set...
+                lda          scrtch,x                  ;copy scrtch to fcb's eof
+                sta          fcb+fcbeof,y
+wadj2           dey
+                dex                                    ;copy all three bytes.
+                bpl          wadj1
+                rts
+                skp          1
+plus2fcb        lda          #2                        ;on exit a&y=(fcbptr)+2
+                tax                                    ;x=2
+                ora          fcbptr
+                tay
+                rts
+                page
+write           equ          *                         ;first determine if reqested
+                jsr          mvcbytes                  ; write is legal
+                pha
+                jsr          calcmrk                   ;save a copy of eof to oldeof, set/clr carry
+                jsr          wadjeof                   ; to determine if new mark > eof.
+                pla                                    ;get attributes again.
+*
+                and          #writen                   ;is write enabled?
+                bne          write1                    ;yes, continue...
+erraccs         lda          #accserr                  ;report illegal access.
+                bne          writerror                 ;branch always taken.
+*
+write1          jsr          tstwprot                  ;otherwise, make sure device is not write protected.
+                bcs          writerror                 ;report write potected and abort operation.
+                lda          cbytes
+                ora          cbytes+1                  ;anything to write?
+                bne          write2                    ;branch if write request definitely non-zero.
+                jmp          rwdone                    ;do nothing.
+*
+                page
+write2          jsr          mvdbufr                   ;move pointer to users buffer to bfm
+                cmp          #tretyp+1                 ;zpage area, also get storage type.
+                bcs          erraccs                   ;if not tree, return an access error!
+twrite          jsr          rdposn                    ;read block we're
+                bcs          writerror
+                jsr          gfcbstat
+*
+                and          #datalc+idxalc+topalc
+                beq          trewrt1
+                ldy          #0                        ;find out if enough disk space is available for
+twrtalc         iny                                    ; indexes and data block
+                lsr          a
+                bne          twrtalc
+                sty          reql
+                sta          reqh
+                jsr          tsfrblk
+                bcs          writerror                 ;pass back any errors.
+                jsr          gfcbstat                  ;now get more specific.
+                and          #topalc                   ;are we lacking a tree top?
+                beq          tstsapwr                  ;no, test for lack of sapling level index.
+                jsr          topdown                   ;go allocate tree top and adjust file type.
+                bcc          dblokalc                  ;continue with allocation of data block.
+writerror       pha                                    ; save error
+                jsr          werreof                   ;adjust eof and mark to pre-error state
+                pla                                    ;restore error code.
+                jmp          errfix1                   ; error return
+                page
+tstsapwr        jsr          gfcbstat                  ;get status byte again.
+                and          #idxalc                   ;do we need a sapling level index block?
+                beq          dblokalc                  ;no, assume it's just a data block needed.
+                jsr          sapdown                   ;go allocate an index block and update tree top.
+                bcs          writerror                 ;return any errors.
+dblokalc        jsr          alcwblk                   ;go allocate for data block.
+                bcs          writerror
+                jsr          gfcbstat                  ;clear allocation required bits in status.
+                ora          #idxmod                   ;but first tell 'em index block is dirty
+                and          #$ff-datalc-idxalc-topalc
+                sta          fcb+fcbstat,y
+                lda          tposhi                    ;calculate position within index block.
+                lsr          a
+                lda          tposlh
+                ror          a
+                tay                                    ;now put block address into index block
+                inc          tindx+1                   ; high byte first.
+                lda          scrtch+1
+                tax
+                sta          (tindx),y
+                dec          tindx+1                   ;(restore pointer to lower page of index block)
+                lda          scrtch                    ;get low block address
+                sta          (tindx),y                 ;now store low address.
+                ldy          fcbptr                    ;also update file control block to indicate
+                sta          fcb+fcbdatb,y             ; that this block is allocated.
+                txa                                    ;get high address again.
+                sta          fcb+fcbdatb+1,y
+trewrt1         jsr          preprw                    ; write on
+                jsr          wrtpart
+                bvc          twrite
+                jmp          rwdone                    ;update fcb with new position.
+*
+                page
+wrtpart         txa
+                bne          wrpart                    ;branch if request is not a even pages
+                lda          rwreqh                    ;a call of zero bytes should never get here!
+                beq          setwrdne                  ;do nothing!
+*
+                dec          rwreqh
+wrpart          dex
+                lda          (usrbuf),y                ;move data from user's buffer
+                sta          (posptr),y                ; one byte at a time.
+                txa
+                beq          endwqchk
+wrpart2         iny                                    ;page crossed?
+                bne          wrpart                    ;no. move next byte.
+                lda          posptr+1                  ;test for end of buffer
+                inc          usrbuf+1                  ; but first adjust user buffer pointer
+                inc          tposlh                    ; and position.
+                bne          wrpart3
+                inc          tposhi
+; don't wrap around on file!
+                bne          wrpart3
+                lda          #posnerr                  ; say out of range if >32 meg
+                bne          writerror
+wrpart3         inc          posptr+1                  ;and sos buffer high address.
+                eor          datptr+1                  ;(carry has been cleverly undisturbed.)
+                beq          wrpart                    ;branch if more to write to buffer.
+                clv                                    ;indicate not finished.
+                bvc          wrprtdne                  ;branch always.
+*
+endwqchk        lda          rwreqh
+                beq          wrtrqdne                  ;branch if reqest satisfied.
+                iny                                    ;are we done with this block of data?
+                bne          endwchk1                  ;branch if not.
+                lda          posptr+1
+                eor          datptr+1                  ;while this is redundant, it's necessary for
+                bne          endwchk2                  ; proper adjustment of request count.
+endwchk1        dec          rwreqh                    ;(not finished- ok to adjust hi byte.)
+endwchk2        dey                                    ;reset modified y
+                jmp          wrpart2
+*
+wrtrqdne        iny                                    ; and position.
+                bne          setwrdne
+                inc          usrbuf+1                  ;bump pointers.
+                inc          tposlh
+                bne          setwrdne
+                inc          tposhi
+setwrdne        bit          setvflg                   ;(set v flag)
+wrprtdne        sty          tposll                    ;save low position
+                stx          rwreql                    ;and remainder of request count.
+                php                                    ;save statuses
+                jsr          gfcbstat
+                ora          #datmod+usemod
+                sta          fcb+fcbstat,y
+                clc                                    ;adjust user's low buffer address
+                lda          tposll
+                adc          usrbuf
+                sta          usrbuf
+                bcc          wrpart4
+                inc          usrbuf+1                  ;adjust hi address as needed.
+wrpart4         jsr          fcbused                   ; set directory flush bit
+                plp                                    ;restore return statuses
+                rts
+                page
+topdown         jsr          swapdown                  ;first make current 1st block an entry in new top.
+                bcs          tpdwnerr                  ;return any errors
+                jsr          gfcbstyp                  ;find out if storage type has been changed to 'tree'.
+;(if not, assume it was originally a seed and
+                cmp          #tretyp                   ; both levels need to be built.
+                beq          topdwn1                   ; otherwise, only an index need be allocated)
+                jsr          swapdown                  ;make previous swap a sap level index block.
+                bcs          tpdwnerr
+topdwn1         jsr          alcwblk                   ;get another block address for the sap level index.
+                bcs          tpdwnerr
+                lda          tposhi                    ;calculate position of new index block
+                lsr          a                         ; in the top of the tree.
+                tay
+                lda          scrtch                    ;get address of newly alocated index block again
+                tax
+                sta          (tindx),y
+                inc          tindx+1
+                lda          scrtch+1
+                sta          (tindx),y                 ;save hi address
+                dec          tindx+1
+                ldy          fcbptr                    ;make newly allocated block the current index block.
+                sta          fcb+fcbidxb+1,y
+                txa
+*
+                sta          fcb+fcbidxb,y
+                jsr          wfcbfst                   ;save new top of tree.
+                bcs          tpdwnerr
+*
+***************** see rev note #40 **************************
+*
+                jmp          zeroindex                 ; zero index block in user's i/o buffer.
+* ldy #0 ;end by re-clearing current (new) index block.
+* tya
+*zindx1 sta (tindx),y ;do first page.
+* iny
+* bne zindx1
+* inc tindx+1 ;bump addr to do second page.
+*zindx2 sta (tindx),y
+* iny
+* bne zindx2
+* dec tindx+1 ;restore original addr.
+* rts
+************************************************************
+*
+sapdown         jsr          gfcbstyp                  ;find out if we're dealing with a tree
+                cmp          #seedtyp                  ;if seed then an adjustment to file type is necessary.
+                beq          sapdwn1                   ;branch if seed.
+                jsr          rfcbfst                   ;otherwise read in top of tree.
+                bcc          topdwn1                   ;branch if no error.
+tpdwnerr        rts                                    ;return errors
+*
+                page
+sapdwn1         equ          *                         ;make current seed into a sapling
+*
+swapdown        jsr          alcwblk                   ;allocate a block before swap
+                bcs          swaperr                   ;return errors immediately.
+                ldy          fcbptr                    ;get previous first block
+                lda          fcb+fcbfrst,y             ; address into index block.
+                pha                                    ;save temporarly while swapping in new top index
+                lda          scrtch                    ;get new block address (low)
+                tax
+                sta          fcb+fcbfrst,y
+                lda          fcb+fcbfrst+1,y
+                pha
+                lda          scrtch+1                  ;and high address too.
+                sta          fcb+fcbfrst+1,y
+                sta          fcb+fcbidxb+1,y           ;make new top also the current index in memory.
+                txa                                    ;get low address again
+                sta          fcb+fcbidxb,y
+                ldy          #0                        ;make previous the first entry in sub index
+                inc          tindx+1
+                pla
+                sta          (tindx),y
+                dec          tindx+1
+                pla
+                sta          (tindx),y
+                jsr          wfcbfst                   ;save new file top.
+                bcs          swaperr
+                jsr          gfcbstyp                  ;now adjust storage type
+                adc          #1                        ; by adding 1 (thus seed becomes sapling becomes tree)
+                sta          fcb+fcbstyp,y
+                lda          fcb+fcbstat,y             ;mark storage type modified.
+                ora          #stpmod
+                sta          fcb+fcbstat,y
+                clc                                    ;return 'no error' status.
+swaperr         rts
+*
+                page
+alcwblk         jsr          alc1blk
+                bcs          aluserr
+                jsr          gfcbstat                  ;mark usage as modified
+                ora          #usemod
+                sta          fcb+fcbstat,y
+                lda          fcb+fcbuse,y              ;bump current usage count by 1.
+                clc
+                adc          #1
+                sta          fcb+fcbuse,y
+                lda          fcb+fcbuse+1,y
+                adc          #0
+                sta          fcb+fcbuse+1,y
+wrok            clc                                    ;indicate no error
+aluserr         rts                                    ;all done
+*
+tstwprot        jsr          gfcbstat                  ;check for a 'never been modified' condition
+                and          #usemod+datmod+idxmod+eofmod
+                bne          wrok                      ;ordinary rts if known write ok.
+                lda          fcb+fcbdevn,y             ;get file's device number.
+                sta          devnum                    ;get current status of block device
+twrprot1        sta          unitnum                   ; make the device status call.
+                lda          bloknmh
+                pha
+                lda          bloknml                   ;save the current block values
+                pha
+                lda          #statcmd
+                sta          dhpcmd
+                sta          bloknml                   ;zero the block #
+                sta          bloknmh
+                php
+                sei
+                jsr          dmgr
+                bcs          twerr                     ; branch if write protect error
+                lda          #$00                      ; otherwise, assume no errors
+twerr           plp                                    ; restore interrupt status
+                clc
+                tax                                    ; save error
+                beq          twno                      ; branch if no error
+                sec                                    ; else, set carry to show error
+twno            equ          *
+                pla
+                sta          bloknml                   ;restore the block #
+                pla
+                sta          bloknmh
+                txa
+wprotret        rts                                    ; carry is indeterminate
+*
+
+; ####################################################################################################
+; #   END OF FILE:  READ.WRITE
+; #   LINES      :  615
+; #   CHARACTERS :  35513
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

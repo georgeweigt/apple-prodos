@@ -1,0 +1,40 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  XRW
+; ####################################################################################################
+
+                LST          OFF,NOASYM,NOVSYM,NOGEN
+                X65816
+                XREFSLOT     6
+                SEG          $00
+****************************************************
+*
+*          PRODOS 8 DISK II DRIVER (RWTS)
+*
+*         COPYRIGHT APPLE COMPUTER INC., 1980-1986
+*
+*             ALL RIGHTS RESERVED
+*
+*          REVISED 11/8/82 BY J.R.H.
+*
+****************************************************
+ProDOS          equ          0
+EdNet           equ          1
+os              equ          ProDOS
+*
+                ifeq         os-ProDOS
+                org          $d000
+                fin
+                ifeq         os-EdNet
+                org          $d400
+                fin
+                INCLUDE      MLI.SRC/XRW1
+                INCLUDE      MLI.SRC/XRW2
+
+; ####################################################################################################
+; #   END OF FILE:  XRW
+; #   LINES      :  27
+; #   CHARACTERS :  764
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

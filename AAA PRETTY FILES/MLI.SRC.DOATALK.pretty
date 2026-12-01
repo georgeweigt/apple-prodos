@@ -1,0 +1,52 @@
+; ####################################################################################################
+; #   PROJECT  :  .DS_Store
+; #   FILE NAME:  DOATALK
+; ####################################################################################################
+
+* note: this file was added at time of rev note #en2.
+*
+                page
+*
+atcreate        equ          *
+atdestroy       equ          *
+atrename        equ          *
+atsetinfo       equ          *
+atgetinfo       equ          *
+atonline        equ          *
+atsetprefx      equ          *
+atgetprefx      equ          *
+atopen          equ          *
+atnewline       equ          *
+atread          equ          *
+atwrite         equ          *
+atclose         equ          *
+atflush         equ          *
+atsetmark       equ          *
+atgetmark       equ          *
+atseteof        equ          *
+atgeteof        equ          *
+atsetbuf        equ          *
+atgetbuf        equ          *
+*
+                ldx          #0                        ;
+display         lda          msg,x                     ;
+                sta          $400,x
+                beq          done
+                inx                                    ;
+                bne          display
+done            rts
+*
+                msb          on
+msg             asc          'this command is for /atalk!!!'
+                db           0
+                msb          off
+                ds           $f800-*,0                 ; fill remaining space with zeros.
+here            equ          *
+
+; ####################################################################################################
+; #   END OF FILE:  DOATALK
+; #   LINES      :  39
+; #   CHARACTERS :  1240
+; #   Formatter  :  Assembly Language Reformatter 1.0.2 (07 January 1998)
+; #   Author     :  David T. Craig -- 71533.606@compuserve.com -- Santa Fe, New Mexico USA
+; ####################################################################################################

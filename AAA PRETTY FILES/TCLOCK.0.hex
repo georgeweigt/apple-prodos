@@ -1,0 +1,23 @@
+File ............. "TCLOCK.0"
+Fork ............. DATA
+Size (bytes) ..... 125 (0KB) / $0000007D
+Created .......... Wednesday, April 12, 2006 -- 9:20:26 AM
+Modified ......... Wednesday, April 12, 2006 -- 9:20:26 AM
+
+D/000000: AE50D7BD 380548A9 A3200BC1 2008C118 [.P..8.H.........]
+D/000010: A204A00C B9000229 07853A0A 0A653A0A [.......)..:..e:.]
+D/000020: 79010238 E9B0953A 888888CA 10E6A84A [y..8...:.......J]
+D/000030: 6A6A6A05 3C8D90BF 08291F79 ABD79002 [jjj.<....).y....]
+D/000040: 690338E9 07B0FC69 07E53BB0 026907A8 [i.8....i..;..i..]
+D/000050: B9B8D728 2A8D91BF A53D8D93 BFA53E8D [...(*....=....>.]
+D/000060: 92BF68AE 50D79D38 0560001F 3B5A7897 [..h.P..8.`..;Zx.]
+D/000070: B5D3F214 33515A59 58585756 5B       [....3QZYXXWV[   ]
+
+File ............. "TCLOCK.0"
+Fork ............. RESOURCE
+Size (bytes) ..... 0 (0KB) / $00000000
+
+
+Brought to you by: dtcdumpfile 1.0.0 (Apple Macintosh File Hex Dumper) Sunday, July 6, 1997
+
+FINIS
