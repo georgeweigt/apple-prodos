@@ -14,7 +14,7 @@ Compare assembled code with `PRODOS-1point7-binary`
 make verify
 ```
 
-Create `patchfile` of differences between the original source files and `prodos.s`
+Create `patchfile` of differences between the original `AAA PRETTY` files and `prodos.s`
 
 ```
 make patchfile
