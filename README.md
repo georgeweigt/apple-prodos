@@ -1,5 +1,5 @@
-Assembly source file `prodos.s` is a union of files from `AAA PRETTY FILES`.
-Assembled code matches byte-for-byte the contents of `PRODOS-1point7-binary`.
+`prodos.s` is a unified version of `MLI.pretty' from `AAA PRETTY FILES`.
+Driver files not included in `MLI.pretty` are also not in `prodos.s`.
 
 Build `asm` and generate a listing file
 
