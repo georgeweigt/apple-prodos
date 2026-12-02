@@ -773,20 +773,7 @@ scan_token(void)
 		token = T_QUOSTR;
 		return;
 	}
-#if 0
-	if (*scanptr == '\'') {
-		scanptr++;
-		if (*scanptr && scanptr[1] == '\'') {
-			tokenbuf[0] = *scanptr;
-			tokenbuf[1] = 0;
-			tokenlen = 1;
-			scanptr += 2;
-			token = T_QUOSTR;
-		} else
-			scan_error("Syntax error");
-		return;
-	}
-#endif
+
 	if (*scanptr == '>' && scanptr[1] == '>') {
 		token = T_SHR;
 		scanptr += 2;
