@@ -36,4 +36,4 @@ SRC =	AAA\ PRETTY\ FILES/MLI.SRC.REVISIONS.pretty \
 
 patchfile:
 	cat $(SRC) > orig.s
-	diff orig.s prodos.s > patchfile || :
+	diff orig.s prodos.s > patchfile ; true
