@@ -2016,7 +2016,7 @@ adevice         equ          *
                 bcc          nodisk2
 *
                 dex                                    ;move the list pointer back
-                dex          ;;;devcnt                    ;(installdev left x set)
+                dex                                    ;(installdev left x set)
                 stx          devcnt
                 dec          d2idx                     ;increase the disk two index
                 dec          d2idx
